@@ -10,8 +10,8 @@ juce_add_plugin(Hillside
     PLUGIN_MANUFACTURER_CODE    Pdot
     PLUGIN_CODE                 Hlsd
     FORMATS                     AU VST3
-    PRODUCT_NAME                "Hillside"
-    PLUGIN_NAME                 "Hillside"
+    PRODUCT_NAME                "Hillside"      # the file name stays, so the installer replaces the old copy
+    PLUGIN_NAME                 "Envra ASDR"    # the name Logic shows (0.3.0; "Hillside" before)
     DESCRIPTION                 "ADSR envelope as MIDI CC (inspired by the Instruo ceis; not affiliated)"
     IS_SYNTH                    FALSE
     IS_MIDI_EFFECT              TRUE
@@ -41,6 +41,7 @@ target_compile_definitions(Hillside PUBLIC
 target_link_libraries(Hillside
     PRIVATE
         hillside_engine
+        HillsideFonts
         juce::juce_audio_processors
         juce::juce_gui_basics
     PUBLIC

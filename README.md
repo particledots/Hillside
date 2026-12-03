@@ -1,4 +1,8 @@
-# Hillside
+# Envra ASDR
+
+Called **Hillside** until version 0.2.0. The new name is what Logic and the panel show; the repo, the file name
+(`Hillside.component`), the codes and the code inside keep the first name, so saved projects keep loading and the
+installer replaces the old copy. Further down, "Hillside" means this plugin.
 
 An original AU MIDI effect for Logic Pro: notes in, an ADSR envelope out as smooth 14-bit MIDI CC, which a Scripter
 mapper moves onto any knob on the same track. Inspired by version 1 of the Instruō cèis ADSR envelope generator. It
@@ -6,7 +10,9 @@ is not a copy, contains no Instruō code or artwork, and is not affiliated with 
 with no published firmware; its version 1 manual was used only to understand what the controls do. The envelope maths
 is our own.
 
-Status: **version 0.2.0, milestone 2 of 2 finished: tested by Bryn in Logic on the Intel Mac on 2026-11-22 and
+Status: **version 0.3.0 (new name and panel look, nothing else changed): built, waiting for its test in Logic.**
+
+Before that: **version 0.2.0, milestone 2 of 2 finished: tested by Bryn in Logic on the Intel Mac on 2026-11-22 and
 working. Hillside is complete.** Milestone 1 (0.1.0) finished: tested in Logic on both Macs on 2026-11-22 and working.
 
 Milestone 2 test result (Bryn, Intel Mac with macOS 12.7.8 and Logic 10.7.8): every step worked as described, no
@@ -26,6 +32,18 @@ Gate button plays the envelope without notes; Stop while a key is held leaves no
 reopen; the window resizes in proportion. Logic's CPU meter on the Intel Mac: about 10% while playing with the mapper.
 CI (run 45041504730): engine test 493 checks, mapper test 76 checks, plugin-layer check 158 checks, auval succeeded
 (aumi), pluginval level 5 passed (AU and VST3).
+
+## The panel (0.3.0)
+
+The "gold sections" look of the Anamnesis plugin: black with gold hairlines, in framed sections: **Envelope** (the
+curve, the moving point, the gate bar, the A D S R lamps), **Stages** (the four faders), **Shape**, **Gate** (the Gate
+button, Gate | Trig, the gate-in lamp), **Envelope Out** and **Stage Gates**. Blue lamps are the only colour and mean
+"on" or "chosen". Gold flow lines show how the plugin works: the gate runs the envelope, the stages and Shape draw the
+curve, the envelope feeds the Envelope output (solid) and the Linear output (dotted, as the dashed linear curve), and
+its stages drive the stage gates. The window is 780 x 540 at 100% (70 taller than 0.2.0's); drag the corner for 80% to
+200%. The fixed artwork is drawn once into a stored picture, and so is the curve until a setting changes; only the live
+areas are redrawn 30 times a second (checked to be much lighter than drawing the whole panel). Fonts: Space Grotesk and
+Marcellus (built in, licences in `plugin/Fonts`).
 
 ## What it does
 
@@ -51,7 +69,7 @@ Release 400 ms, Shape 100%, Gate mode, MIDI out channel 16, both outputs on.
   whatever Shape is set to. Each has its own on/off switch: switched off it sends 0 once, then nothing.
 - **The panel** shows, live: the curve for the current settings (Linear dashed), a moving point on the envelope, the
   gate bar, the four stage lights A D S R, the gate-in light and a level bar for each output.
-- **Resizing**: drag the bottom-right corner; 80% to 200% (624 x 376 to 1560 x 940), proportions locked, size saved
+- **Resizing**: drag the bottom-right corner; 80% to 200% (624 x 432 to 1560 x 1080), proportions locked, size saved
   with the project.
 - **Stage gates and Trig** (0.2.0): *Gate A*, *Gate D*, *Gate S* and *Gate R* are each high for the whole time their
   stage runs; *Trig* is a 20 ms pulse at the start of every stage that actually runs (a skipped stage, like the decay
@@ -106,7 +124,7 @@ CC 3, 9 and 85-90 have no standard job in MIDI and are not used by Ogdoad (chann
 notes 36-39) or Strange Drift (channel 15: CC 106-119); 35 and 41 are the standard fine partners of 3 and 9
 (coarse + 32). Notes 40-44 follow Ogdoad's 36-39. So all three plugins can share a track.
 
-The **Hillside Mapper** (a Scripter script, in the download as `Hillside Mapper (paste into Scripter).txt`, source in
+The **Envra ASDR Mapper** ("Hillside Mapper" until 0.2.0; a Scripter script, in the download as `Envra ASDR Mapper (paste into Scripter).txt`, source in
 `tools/mapper/Hillside-Mapper.js`) sits in a MIDI FX slot below Hillside. It has 8 lanes; each lane has a Source
 (Off, Envelope, Linear, Gate A, Gate D, Gate S, Gate R, Trig), a Target (Logic's *Learn plug-in parameter*), and
 Min % / Max %. It moves the learnt knob on any plugin below it on the same channel strip and stops Hillside's CC from
@@ -206,23 +224,23 @@ of one core.
   prepareToPlay, All Notes Off, bypass and a pause in Logic's calls while held, with gates as CC and as notes; two
   stuck-gate and stuck-note fuzzes through the real plugin (one with bypass); the panel (design size, every control
   live and moving only its own parameter, the Gate button plays, the gate lights, resizing limits, saved size). The run uploads pictures of the window
-  (artifact **Hillside-window-pictures**).
+  (artifact **Envra-ASDR-window-pictures**).
 - **macOS build**: universal binary (Apple Silicon + Intel), ad-hoc signing, Apple's `auval -v aumi Hlsd Pdot`,
   pluginval at strictness 5 (AU and VST3), and the package (installer identical to the shared one, INSTALL.txt with
   the mapper steps, the mapper).
 
 ## Getting the plugin
 
-1. Open the **Actions** tab of this repo and click the latest **Build Hillside** run.
-2. At the bottom, under **Artifacts**, download **Hillside-macOS** and unzip it (twice: the download is a zip
-   containing `Hillside-macOS.zip`).
-3. Inside the `Hillside-macOS` folder are `Hillside.component`, `Hillside.vst3`, `INSTALL.txt`, `auval.log`, the
-   pluginval logs, `Hillside Mapper (paste into Scripter).txt` and `Install-Unofficial-Plugin.command`.
-4. In Terminal, once, clear the download block: `xattr -dr com.apple.quarantine ~/Downloads/Hillside-macOS/*`
+1. Open the **Actions** tab of this repo and click the latest **Build Envra ASDR** run.
+2. At the bottom, under **Artifacts**, download **Envra-ASDR-macOS** and unzip it (twice: the download is a zip
+   containing `Envra-ASDR-macOS.zip`).
+3. Inside the `Envra-ASDR-macOS` folder are `Hillside.component`, `Hillside.vst3`, `INSTALL.txt`, `auval.log`, the
+   pluginval logs, `Envra ASDR Mapper (paste into Scripter).txt` and `Install-Unofficial-Plugin.command`.
+4. In Terminal, once, clear the download block: `xattr -dr com.apple.quarantine ~/Downloads/Envra-ASDR-macOS/*`
    (adjust the path if you unzipped elsewhere).
 5. **Easy install (Logic, Audio Unit):** double-click `Install-Unofficial-Plugin.command`. It asks for your Mac
    password once, installs the AU for all users and restarts the AU registrar.
-6. In Logic it is a MIDI effect: MIDI FX slot of a Software Instrument track, **Audio Units > particledots > Hillside**.
+6. In Logic it is a MIDI effect: MIDI FX slot of a Software Instrument track, **Audio Units > particledots > Envra ASDR**.
 
 ## Fixed names
 

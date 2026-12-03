@@ -1,7 +1,7 @@
 // HillsideCheck: runs the plugin layer without a host. The build workflow runs it on every push and fails if any
 // check fails.
 //
-//   1. The control list is exactly what 0.1.0 and 0.2.0 shipped (ids, order, ranges, defaults, menu lists): golden
+//   1. The control list is exactly what every earlier version shipped (ids, order, ranges, defaults, menu lists): golden
 //      file layout-<version>.txt for every version that shipped one.
 //   2. Projects saved by every earlier version (golden saved states, every control away from its default) load
 //      unchanged; the Gate button never opens held.
@@ -19,13 +19,16 @@
 //      released: at rest, 0 last sent on every channel used, no gate note left on.
 //   8. The panel: opens at its design size, draws, resizes between 80% and 200% with locked proportions, every
 //      control inside the window, live, and moving only its own parameter, the Gate button plays the envelope, the
-//      gate lights follow the outputs. --snapshot <folder> writes pictures of it.
+//      gate lights follow the outputs.
+//   9. The look: the title fits its area at every window size (also in the drawn pixels), every text fits its room,
+//      and the 30-times-a-second update is much lighter than drawing the whole panel. --snapshot <folder> writes pictures of it.
 
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
 #include "Parameters.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <functional>
 #include <map>
@@ -46,7 +49,7 @@ static int checks = 0, failures = 0;
     } while (0)
 
 static constexpr int kNumControls = 16;
-static const char* const kVersions[] = { "0.1.0", "0.2.0" };   // every version that shipped a golden list and state
+static const char* const kVersions[] = { "0.1.0", "0.2.0", "0.3.0" };   // every version that shipped a golden list and state
 
 static std::vector<juce::RangedAudioParameter*> allParams (HillsideProcessor& proc)
 {
@@ -295,7 +298,7 @@ static void testFlags()
     CHECK (proc.isMidiEffect() && proc.acceptsMidi() && proc.producesMidi(), "MIDI effect, MIDI in and out");
     CHECK (proc.getBusCount (true) == 0 && proc.getBusCount (false) == 0, "no audio buses (%d in, %d out)", proc.getBusCount (true), proc.getBusCount (false));
     CHECK (proc.getLatencySamples() == 0 && proc.getTailLengthSeconds() <= 0.0, "no latency, no tail");
-    CHECK (proc.getName() == "Hillside", "name");
+    CHECK (proc.getName() == "Envra ASDR", "name");
     CHECK ((int) allParams (proc).size() == kNumControls, "%d controls", (int) allParams (proc).size());
     // Defaults: the time knobs' ranges and centres.
     CHECK (juce::approximatelyEqual (P (proc, HsParams::attack)->convertFrom0to1 (0.0f), 3.0f)
@@ -717,7 +720,7 @@ static void testPanel()
     ed->setSize (HillsideEditor::kWidth * 3 / 2, HillsideEditor::kHeight * 3 / 2);
     CHECK (ed->getWidth() == HillsideEditor::kWidth * 3 / 2, "panel resizes to 150%%");
     auto* cons = ed->getConstrainer();
-    CHECK (cons != nullptr && cons->getMinimumWidth() == 624 && cons->getMaximumWidth() == 1560 && std::abs (cons->getFixedAspectRatio() - 780.0 / 470.0) < 1e-9,
+    CHECK (cons != nullptr && cons->getMinimumWidth() == 624 && cons->getMaximumWidth() == 1560 && std::abs (cons->getFixedAspectRatio() - 780.0 / 540.0) < 1e-9,
            "size limits 624..1560 wide, proportions locked");
     const int savedWidth = (int) proc.getValueTreeState().state.getProperty (HillsideEditor::widthProperty, -1);
     CHECK (savedWidth == HillsideEditor::kWidth * 3 / 2, "window size saved with the project (%d)", savedWidth);
@@ -730,6 +733,112 @@ static void testPanel()
     std::unique_ptr<juce::AudioProcessorEditor> ed2 (proc2.createEditorAndMakeActive());
     CHECK (ed2->getWidth() == HillsideEditor::kWidth * 3 / 2, "reopened at the saved size (%d)", ed2->getWidth());
     proc2.editorBeingDeleted (ed2.get());
+}
+
+// ------------------------------------------------------------------------------------------------ 9. the look
+
+static void testLook()
+{
+    using namespace HsStyle;
+    const float tw = widthOf (kTitle, titleFont());
+    CHECK (tw > 120.0f && tw <= titleRight - titleLeft, "title width %.1f fits the title area (%.0f)", tw, titleRight - titleLeft);
+    std::printf ("title \"%s\": %.1f of %.0f panel units\n", kTitle, tw, titleRight - titleLeft);
+
+    // In the drawn pixels, at window sizes from 80% to 200%: the title stays inside its area and nothing bright sits in
+    // the gaps between that area and the ornament lines.
+    for (int width : { 624, 780, 975, 1170, 1365, 1560 })
+    {
+        HillsideProcessor proc;
+        prepare (proc);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditorAndMakeActive());
+        ed->setSize (width, HillsideEditor::heightForWidth (width));
+        const float s = (float) width / (float) HillsideEditor::kWidth;
+        const auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        int inside = 0, spill = 0;
+        for (int y = (int) (6 * s); y < (int) (43 * s); ++y)
+        {
+            auto bright = [&] (float from, float to)
+            {
+                int n = 0;
+                for (int x = (int) std::ceil (from * s); x < (int) (to * s); ++x)
+                    if (img.getPixelAt (x, y).getBrightness() > 0.5f) ++n;
+                return n;
+            };
+            inside += bright (titleLeft, titleRight);
+            spill += bright (ornamentLeftEnd + 1.5f, titleLeft - 0.5f) + bright (titleRight + 0.5f, ornamentRightStart - 1.5f);
+        }
+        CHECK (inside > 100 && spill == 0, "width %d: title drawn inside its area (%d lit pixels inside, %d outside)", width, inside, spill);
+        proc.editorBeingDeleted (ed.get());
+    }
+
+    // Every text fits the room it has, with the longest values and every Send as setting.
+    std::vector<DrawnText> log;
+    textLog = &log;
+    for (int mode = 0; mode < 3; ++mode)
+        for (float end : { 0.0f, 1.0f, 0.77f })
+        {
+            HillsideProcessor proc;
+            prepare (proc);
+            for (const char* id : { HsParams::attack, HsParams::decay, HsParams::sustain, HsParams::release, HsParams::shape, HsParams::outChannel })
+                P (proc, id)->setValueNotifyingHost (end);
+            setReal (proc, HsParams::sendAs, (float) mode);
+            run (proc, one (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100)), 512);
+            std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditorAndMakeActive());
+            (void) ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+            proc.editorBeingDeleted (ed.get());
+        }
+    textLog = nullptr;
+    int tooWide = 0;
+    for (const auto& t : log)
+        if (t.width > t.room) { ++tooWide; std::printf ("too wide: \"%s\" %.1f of %.1f\n", t.text.toRawUTF8(), t.width, t.room); }
+    CHECK (log.size() > 300 && tooWide == 0, "every text fits (%d texts drawn, %d too wide)", (int) log.size(), tooWide);
+    CHECK (widthOf ("16", font (11.0f, 1.0f)) <= 48.0f - 22.0f, "the channel number fits its menu");
+
+    // Drawing cost: the fixed artwork and the curve are stored pictures; the live areas against the whole panel.
+    for (int width : { 780, 1560 })
+    {
+        HillsideProcessor proc;
+        prepare (proc);
+        run (proc, one (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100)), 512);
+        runEmpty (proc, 60);
+        std::unique_ptr<juce::AudioProcessorEditor> edBase (proc.createEditorAndMakeActive());
+        auto* ed = dynamic_cast<HillsideEditor*> (edBase.get());
+        if (ed == nullptr) { CHECK (false, "the panel opens"); return; }
+        ed->setSize (width, HillsideEditor::heightForWidth (width));
+        const float s = (float) width / (float) HillsideEditor::kWidth;
+        juce::Image img (juce::Image::ARGB, ed->getWidth(), ed->getHeight(), true);
+        juce::RectangleList<int> live;
+        const auto areas = ed->panel.liveAreas();
+        CHECK (areas.size() == 9, "all the live areas, the moving point included (%d)", areas.size());
+        for (const auto& a : areas)
+            live.add (a.toFloat().transformedBy (juce::AffineTransform::scale (s)).getSmallestIntegerContainer());
+        auto timeIt = [&] (bool liveOnly, int n)
+        {
+            const auto t0 = std::chrono::steady_clock::now();
+            for (int i = 0; i < n; ++i)
+            {
+                juce::Graphics g (img);
+                if (liveOnly) g.reduceClipRegion (live);
+                ed->paintEntireComponent (g, true);
+            }
+            return std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count() / n;
+        };
+        auto& backdrop = ed->panel.getBackdrop();
+        auto& curve = ed->panel.getCurveLayer();
+        backdrop.setBufferedToImage (false);
+        curve.setBufferedToImage (false);
+        timeIt (false, 3);
+        const double whole = timeIt (false, 40);
+        backdrop.setBufferedToImage (true);
+        curve.setBufferedToImage (true);
+        timeIt (true, 3);
+        const double tick = timeIt (true, 100);
+        CHECK (backdrop.getCachedComponentImage() != nullptr && curve.getCachedComponentImage() != nullptr, "fixed artwork and curve are stored pictures");
+        std::printf ("drawing at width %d: live update %.2f ms, whole panel every time %.2f ms\n", width, tick, whole);
+        CHECK (tick < 0.6 * whole, "width %d: the live update (%.2f ms) is much lighter than drawing the whole panel (%.2f ms)", width, tick, whole);
+        CHECK (tick < 6.0, "width %d: the live update takes %.2f ms (limit 6 ms; 30 updates a second)", width, tick);
+        proc.editorBeingDeleted (edBase.get());
+    }
 }
 
 static void writeSnapshots (const juce::File& dir)
@@ -796,6 +905,7 @@ int main (int argc, char** argv)
     fuzz (777, false);
     fuzz (4242, true);
     testPanel();
+    testLook();
     std::printf ("plugin checks: %d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

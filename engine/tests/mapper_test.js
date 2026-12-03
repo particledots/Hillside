@@ -101,7 +101,7 @@ const lane = (s, n) => s.out.targets.filter(t => t.target === "Lane " + n + " ta
     expect(new Set(names).size === names.length, "setting names are unique");
     expect(params.filter(p => p.type === "target").length === 8, "8 Learn targets");
     expect(params.every(p => ["lin", "menu", "target"].includes(p.type)), "only setting types Scripter knows");
-    expect(params[0].name === "Hillside MIDI channel" && params[0].defaultValue === 16, "channel setting, 16 by default");
+    expect(params[0].name === "Envra ASDR MIDI channel" && params[0].defaultValue === 16, "channel setting, 16 by default");
     const src = params.find(p => p.name === "Lane 1 source").valueStrings;
     expect(src.join() === "Off,Envelope,Linear,Gate A,Gate D,Gate S,Gate R,Trig", "Source menu in its fixed order");
     expect(src.every(x => /^[ -~]+$/.test(x)) && /^[\x09\x0a\x0d -~]*$/.test(scriptText), "plain characters only (safe to paste)");
@@ -243,7 +243,7 @@ for (const viaParameterChanged of [true, false]) {
 {
     const d = readDump(10, 7);
     expect(d.events.every(e => e.channel === 7) && d.events.length > 100, "out channel 7: the engine sends on channel 7");
-    const s = makeScripter(scriptText, { "Hillside MIDI channel": 7, "Lane 1 source": 1 }, true);
+    const s = makeScripter(scriptText, { "Envra ASDR MIDI channel": 7, "Lane 1 source": 1 }, true);
     const { ControlChange } = s.sandbox;
     for (const e of events.slice(0, 400)) s.sandbox.HandleMIDI(new ControlChange({ channel: 16, number: e.cc, value: e.value }));
     expect(s.out.targets.length === 0 && s.out.passed.length === 400, "channel 7 set: channel 16 CC is left alone");

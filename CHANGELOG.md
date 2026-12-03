@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 (new name and panel look: waiting for its test in Logic)
+
+- Renamed from Hillside to **Envra ASDR** (the name in Logic, on the panel, on the mapper and the download). Codes,
+  parameter ids, the file name `Hillside.component` and saved state are unchanged.
+- New panel in the "gold sections" look (mock-up approved 2026-12-03): six framed sections, flow lines, cream caps,
+  blue lamps, Marcellus title. 780 x 540 at 100%. No control added, removed, renamed or re-ranged.
+- The curve is drawn a little wider. The fixed artwork and the curve are stored pictures; only live areas are redrawn.
+- Mapper: new name only. A saved Hillside Mapper preset keeps working.
+- Checks: title fit at every window size (also in the drawn pixels), every text fits, redraw cost; golden control list
+  and saved state for 0.3.0.
+
 ## 0.2.0 (milestone 2 finished: tested in Logic on the Intel Mac, 2026-11-22)
 
 - Logic test result (Bryn, Intel Mac, macOS 12.7.8, Logic 10.7.8): every step worked as described, no issues: old

@@ -20,13 +20,14 @@ target_compile_definitions(HillsideCheck PRIVATE
     JUCE_JACK=0
     JUCE_MODAL_LOOPS_PERMITTED=0
     HILLSIDE_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden"
-    JucePlugin_Name="Hillside"
+    JucePlugin_Name="Envra ASDR"
     JucePlugin_VersionString="${PROJECT_VERSION}"
 )
 
 target_link_libraries(HillsideCheck
     PRIVATE
         hillside_engine
+        HillsideFonts
         juce::juce_audio_processors
         juce::juce_gui_basics
     PUBLIC

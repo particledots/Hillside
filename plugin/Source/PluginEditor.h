@@ -1,11 +1,14 @@
-// The Hillside window, as approved in the draft (2026-11-22):
-//   left:  the envelope display (the curve for the current settings, the linear one dashed, a moving point on the live
-//          envelope, the gate bar), the four stage lights A D S R, the four faders and the Shape knob;
-//   right: the Gate button (lights up with the envelope) and the Gate | Trig switch, the gate-in light, then the
-//          outputs: Envelope and Linear with their switches, CC numbers and level bars; the gate block (Gate A, D, S,
-//          R, Trig with their switches, numbers and lights, and Send as), live from 0.2.0 (dimmed and tagged in 0.1.0);
-//   top:   the name, the MIDI out channel and the version.
-// The panel is laid out at 780 x 470 and scaled to the window (80% to 200%, proportions locked).
+// The Envra ASDR window (0.3.0, the "gold sections" look, mock-up approved 2026-12-03). Sections:
+//   ENVELOPE: the curve for the current settings (the linear one dashed), a moving point on the live envelope, the gate
+//   bar and the four stage lamps; STAGES: the four faders; SHAPE: the knob; GATE: the Gate button, Gate | Trig and the
+//   gate-in lamp; ENVELOPE OUT: Envelope and Linear with their switches, CC numbers and level bars; STAGE GATES: Gate A,
+//   D, S, R and Trig with their switches, numbers and "high now" lamps, and Send as. Gold flow lines: the gate runs the
+//   envelope, the stages and Shape draw the curve, the envelope feeds the two outputs and its stages the stage gates.
+// The panel is laid out at 780 x 540 and scaled to the window (80% to 200%, proportions locked).
+//
+// Drawing is split in two so the panel stays light to draw: the fixed artwork (frames, titles, labels, flow lines,
+// fader ticks, the knob's arc) is drawn once into a stored picture, and so is the curve until a setting changes; 30
+// times a second only the live areas are redrawn.
 
 #pragma once
 
@@ -23,8 +26,9 @@ public:
     void drawToggleButton (juce::Graphics&, juce::ToggleButton&, bool over, bool down) override;
     void drawComboBox (juce::Graphics&, int w, int h, bool down, int bx, int by, int bw, int bh, juce::ComboBox&) override;
     void positionComboBoxText (juce::ComboBox&, juce::Label&) override;
-    juce::Font getComboBoxFont (juce::ComboBox&) override { return HsStyle::font (12.5f); }
+    juce::Font getComboBoxFont (juce::ComboBox&) override { return HsStyle::font (11.0f, 1.0f); }
     juce::Font getPopupMenuFont() override { return HsStyle::font (13.0f); }
+    int getSliderThumbRadius (juce::Slider&) override { return 8; }
 };
 
 // The envelope display and the four stage lights under it.
@@ -34,14 +38,31 @@ public:
     explicit EnvelopeView (HillsideProcessor& p);
     ~EnvelopeView() override { stopTimer(); }
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
+    void resized() override { curveLayer.setBounds (0, 0, kWidth, kBoxHeight); }
 
-    static constexpr int kWidth = 450, kHeight = 234, kBoxHeight = 184;
+    static constexpr int kWidth = 445, kHeight = 238, kBoxHeight = 190;
+    juce::Component& getCurveLayer() { return curveLayer; }
+    juce::Point<float> point() const;               // where the moving point is (x below 0: not shown)
+    // The parts that change while a note plays, in the view's own units.
+    static juce::Rectangle<int> barArea()   { return { 0, kBoxHeight - 13, kWidth, 7 }; }
+    static juce::Rectangle<int> lampArea()  { return { 0, kBoxHeight + 6, kWidth, kHeight - kBoxHeight - 6 }; }
+    static juce::Rectangle<int> pointArea (juce::Point<float> p) { return { (int) p.x - 13, (int) p.y - 13, 27, 27 }; }
     struct Segments { float x0, a, d, s, r; };
     Segments segments() const;                      // segment widths for the current settings (for the checks too)
 
 private:
+    // The curve for the current settings, kept as a stored picture until a setting changes.
+    struct CurveLayer : public juce::Component
+    {
+        explicit CurveLayer (EnvelopeView& v) : owner (v) {}
+        void paint (juce::Graphics& g) override { owner.paintCurve (g); }
+        EnvelopeView& owner;
+    };
+    void paintCurve (juce::Graphics&);
     void timerCallback() override;
     HillsideProcessor& proc;
+    CurveLayer curveLayer { *this };
     struct Snap { int stage = -1; float progress = -1, level = -1; bool gate = false; float a = 0, d = 0, s = 0, r = 0, shape = 0;
                   bool operator== (const Snap& o) const
                   {
@@ -51,6 +72,7 @@ private:
                   } };
     Snap shown;
     Snap read() const;
+    juce::Point<float> shownPoint { -1.0f, 0.0f };
 };
 
 // The round Gate button: held = gate high (in Gate and Trig mode, as the module's button). Glows with the envelope.
@@ -93,7 +115,7 @@ private:
 class LevelBar : public juce::Component, private juce::Timer
 {
 public:
-    LevelBar (HillsideProcessor& p, int output, juce::Colour c);
+    LevelBar (HillsideProcessor& p, int output);
     ~LevelBar() override { stopTimer(); }
     void paint (juce::Graphics&) override;
 
@@ -101,7 +123,6 @@ private:
     void timerCallback() override;
     HillsideProcessor& proc;
     int output;
-    juce::Colour colour;
     int shownValue = -2;
 };
 
@@ -113,7 +134,7 @@ public:
     explicit PulseLights (HillsideProcessor& p);
     ~PulseLights() override { stopTimer(); }
     void paint (juce::Graphics&) override;
-    static constexpr int kX = 732, kY = 259, kRowStep = 26;   // light centres at x 742, y 269 + 26 k on the panel
+    static constexpr int kX = 724, kY = 335, kRowStep = 27;   // lamp centres at x 734, y 345 + 27 k on the panel
     bool lit (int k) const { return shown[k]; }               // for the checks
     void refresh() { timerCallback(); }                      // for the checks
 
@@ -126,15 +147,21 @@ private:
     int sendAsShown = -1;
 };
 
-// The whole panel at its design size (780 x 470). The editor below scales it to the window.
+// The whole panel at its design size (780 x 540). The editor below scales it to the window.
 class HillsidePanel : public juce::Component
 {
 public:
     explicit HillsidePanel (HillsideProcessor&);
     ~HillsidePanel() override;
 
-    void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
+
+    // For the check program: the fixed artwork layer, the curve's layer, and the areas redrawn 30 times a second.
+    juce::Component& getBackdrop() { return backdrop; }
+    juce::Component& getCurveLayer() { return envelopeView.getCurveLayer(); }
+    // (The point moves: liveAreas() counts it twice, where it was and where it is, here at the sustain stage.)
+    juce::Array<juce::Rectangle<int>> liveAreas() const;
 
     // For the offline checks: every control and the parameter it moves.
     struct ControlInfo { juce::Component* control; juce::String paramId; bool live; };
@@ -143,15 +170,24 @@ public:
     PulseLights& getPulseLights() { return pulseLights; }
     Segmented& getModeSwitch() { return modeSwitch; }
 
-    static constexpr int kWidth = 780, kHeight = 470;
+    static constexpr int kWidth = 780, kHeight = 540;
 
 private:
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
     using ComboAttachment  = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
     using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
 
+    struct Backdrop : public juce::Component
+    {
+        explicit Backdrop (HillsidePanel& p) : owner (p) {}
+        void paint (juce::Graphics& g) override { owner.paintBackdrop (g); }
+        HillsidePanel& owner;
+    };
+    void paintBackdrop (juce::Graphics&);
+
     HillsideProcessor& proc;
     HillsideLookAndFeel lnf;
+    Backdrop backdrop { *this };
 
     EnvelopeView envelopeView;
     juce::Slider faders[4];                         // Attack, Decay, Sustain, Release
