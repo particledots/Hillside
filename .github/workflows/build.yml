@@ -81,7 +81,7 @@ jobs:
             exit 1
           fi
           echo "::notice::PLUGIN-CHECK: $(grep -h 'plugin checks:' plugin-check.log | head -n 1)"
-          grep -hE '^(title |drawing at)' plugin-check.log | while IFS= read -r line; do echo "::notice::PANEL: $line"; done
+          grep -hE '^(title |drawing )' plugin-check.log | while IFS= read -r line; do echo "::notice::PANEL: $line"; done
           grep -h 'stuck-gate' plugin-check.log | while IFS= read -r line; do echo "::notice::PLUGIN-CHECK: $line"; done
           BIN=$(find build-check -type f -name HillsideCheck -perm -u+x | head -n 1)
           "$BIN" --snapshot window-pictures > /dev/null 2>&1 || echo "::warning::PLUGIN-CHECK: could not draw the window pictures"

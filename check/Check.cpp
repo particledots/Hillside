@@ -660,6 +660,10 @@ static void testPanel()
 {
     HillsideProcessor proc;
     prepare (proc);
+    // A stopped clock: drawing the window can take over a second on a slow build machine, which the plugin would read
+    // as a pause in Logic's calls (and rest the envelope). Pauses have their own check (6).
+    proc.clock = [] { return 0.0; };
+    const auto started = std::chrono::steady_clock::now();
     runEmpty (proc, 2);
     std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditorAndMakeActive());
     auto* editor = dynamic_cast<HillsideEditor*> (ed.get());
@@ -690,6 +694,9 @@ static void testPanel()
         for (size_t i = 0; i < params.size(); ++i) params[i]->setValueNotifyingHost (params[i]->getDefaultValue());
     }
 
+    std::printf ("drawing and controls took %.0f ms before the Gate button check\n",
+                 std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - started).count());
+    juce::Thread::sleep (1100);   // as on a slow machine
     // The Gate button plays the envelope and lets it go.
     editor->panel.getGateButton().press (true);
     runEmpty (proc, 2);
