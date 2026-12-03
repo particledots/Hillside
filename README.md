@@ -10,7 +10,13 @@ is not a copy, contains no Instruō code or artwork, and is not affiliated with 
 with no published firmware; its version 1 manual was used only to understand what the controls do. The envelope maths
 is our own.
 
-Status: **version 0.3.0 (new name and panel look, nothing else changed): built, waiting for its test in Logic.**
+Status: **version 0.3.0 (new name and panel look, nothing else changed): tested by Bryn in Logic on the Intel Mac on
+2026-12-03 and working.**
+
+0.3.0 test result (reply to the five-step test list for the Intel Mac: install, an old Hillside project, playing with
+the saved mapper, every control, resizing and reopening): "works - no issues that i could detect". CI (run
+47222010894): engine test 720 checks, mapper test 111 checks, plugin-layer check 301 checks, auval succeeded (aumi),
+pluginval level 5 passed (AU and VST3).
 
 Before that: **version 0.2.0, milestone 2 of 2 finished: tested by Bryn in Logic on the Intel Mac on 2026-11-22 and
 working. Hillside is complete.** Milestone 1 (0.1.0) finished: tested in Logic on both Macs on 2026-11-22 and working.

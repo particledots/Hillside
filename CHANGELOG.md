@@ -1,7 +1,10 @@
 # Changelog
 
-## 0.3.0 (new name and panel look: waiting for its test in Logic)
+## 0.3.0 (new name and panel look: tested in Logic on the Intel Mac, 2026-12-03)
 
+- Logic test result (Bryn, Intel Mac, reply to the five-step test list): "works - no issues that i could detect". CI
+  (run 47222010894): engine test 720 checks, mapper test 111 checks, plugin-layer check 301 checks, auval succeeded
+  (aumi), pluginval level 5 passed (AU and VST3).
 - Renamed from Hillside to **Envra ASDR** (the name in Logic, on the panel, on the mapper and the download). Codes,
   parameter ids, the file name `Hillside.component` and saved state are unchanged.
 - New panel in the "gold sections" look (mock-up approved 2026-12-03): six framed sections, flow lines, cream caps,
