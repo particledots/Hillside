@@ -1,11 +1,14 @@
 // HillsideCheck: runs the plugin layer without a host. The build workflow runs it on every push and fails if any
 // check fails.
 //
+//   0.4.0: with Hold and both Retrigger controls off, what comes out of the plugin is, message for message, what the
+//   frozen 0.3.0 engine gives; and Retrigger and Hold work through the real plugin (the engine's own tests time them).
+//
 //   1. The control list is exactly what every earlier version shipped (ids, order, ranges, defaults, menu lists): golden
-//      file layout-<version>.txt for every version that shipped one.
+//      file layout-<version>.txt for every version that shipped one (and for this one).
 //   2. Projects saved by every earlier version (golden saved states, every control away from its default) load
-//      unchanged; the Gate button never opens held.
-//   3. It is a MIDI effect: no audio buses, MIDI in and out, no latency, no tail, 16 controls.
+//      unchanged; controls added since stay off; the Gate and Retrigger buttons never open held.
+//   3. It is a MIDI effect: no audio buses, MIDI in and out, no latency, no tail, 20 controls.
 //   4. The MIDI path: everything passes unchanged and in order (notes keep channel, velocity and sample); the envelope
 //      goes out on channel 16 as CC 3 / 35 and CC 9 / 41, the gates and Trig as CC 85-89, notes 40-44 or both;
 //      rest sent at the start; the top reached exactly.
@@ -26,6 +29,7 @@
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
 #include "Parameters.h"
+#include <hillside030/Engine.h>
 
 #include <algorithm>
 #include <chrono>
@@ -48,8 +52,11 @@ static int checks = 0, failures = 0;
         }                                                                  \
     } while (0)
 
-static constexpr int kNumControls = 16;
-static const char* const kVersions[] = { "0.1.0", "0.2.0", "0.3.0" };   // every version that shipped a golden list and state
+static constexpr int kNumControls = 20;
+static constexpr int kFirstControls = 16;   // 0.1.0 .. 0.3.0 had these
+static const char* const kVersions[] = { "0.1.0", "0.2.0", "0.3.0", "0.4.0" };   // every version with a golden list and state
+static int controlsIn (const juce::String& version) { return version == "0.4.0" ? kNumControls : kFirstControls; }
+static bool isMomentary (const juce::String& id) { return id == HsParams::manualGate || id == HsParams::retrigger; }
 
 static std::vector<juce::RangedAudioParameter*> allParams (HillsideProcessor& proc)
 {
@@ -216,7 +223,7 @@ static void testControlList (const juce::File& goldenDir, bool writeGolden)
         juce::StringArray old;
         old.addLines (goldenDir.getChildFile (juce::String ("layout-") + version + ".txt").loadFileAsString());
         old.removeEmptyStrings();
-        CHECK (old.size() == kNumControls, "reference list %s has %d controls", version, old.size());
+        CHECK (old.size() == controlsIn (version), "reference list %s has %d controls", version, old.size());
         CHECK (now.size() >= old.size(), "control count %d is smaller than %s's %d", now.size(), version, old.size());
         int same = 0;
         for (int i = 0; i < old.size() && i < now.size(); ++i)
@@ -227,7 +234,7 @@ static void testControlList (const juce::File& goldenDir, bool writeGolden)
         CHECK (same == old.size(), "%d of %d controls identical to %s", same, old.size(), version);
         std::printf ("control list: %d controls, first %d identical to %s\n", now.size(), same, version);
     }
-    for (int i = kNumControls; i < now.size(); ++i)
+    for (int i = kFirstControls; i < now.size(); ++i)
         CHECK (now[i].contains (" v2 "), "control added after 0.1.0 must be version 2: %s", now[i].toRawUTF8());
 }
 
@@ -244,17 +251,20 @@ static void testOldProjects (const juce::File& goldenDir)
         juce::MemoryBlock mb;
         juce::AudioProcessor::copyXmlToBinary (*xml, mb);
         HillsideProcessor proc;
+        // Every control somewhere else first: loading must set all of them, the ones the old version did not have too.
+        for (auto* p : allParams (proc)) p->setValueNotifyingHost (1.0f - p->getDefaultValue());
         proc.setStateInformation (mb.getData(), (int) mb.getSize());
         auto params = allParams (proc);
         int same = 0;
         for (int i = 0; i < kNumControls; ++i)
         {
             auto* p = params[(size_t) i];
-            const float want = p->paramID == HsParams::manualGate ? 0.0f : goldenValue (p, i, version);
+            const float want = isMomentary (p->paramID) ? 0.0f
+                             : i < controlsIn (version) ? goldenValue (p, i, version) : p->getDefaultValue();
             if (std::abs (p->getValue() - want) < 1.0e-4f) ++same;
-            else std::printf ("  %s: %f, saved %f\n", p->paramID.toRawUTF8(), p->getValue(), want);
+            else std::printf ("  %s: %f, wanted %f\n", p->paramID.toRawUTF8(), p->getValue(), want);
         }
-        CHECK (same == kNumControls, "project saved by %s: %d of %d controls restored (the Gate button released)", version, same, kNumControls);
+        CHECK (same == kNumControls, "project saved by %s: %d of %d controls right (buttons released, newer controls off)", version, same, kNumControls);
         CHECK (P (proc, HsParams::manualGate)->getValue() < 0.5f, "a project never opens with the Gate button held");
         // Saving again and loading gives the same.
         juce::MemoryBlock again;
@@ -280,14 +290,16 @@ static void testOldProjects (const juce::File& goldenDir)
     const char junk[] = "not a saved state";
     proc.setStateInformation (junk, (int) sizeof (junk));
     for (auto* p : allParams (proc)) CHECK (juce::approximatelyEqual (p->getValue(), p->getDefaultValue()), "junk state ignored (%s)", p->paramID.toRawUTF8());
-    // A project saved with the button held (by automation) opens with it released.
+    // A project saved with a button held (by automation) opens with it released.
     HillsideProcessor held;
     setReal (held, HsParams::manualGate, 1.0f);
+    setReal (held, HsParams::retrigger, 1.0f);
     juce::MemoryBlock mb;
     held.getStateInformation (mb);
     HillsideProcessor reopened;
     reopened.setStateInformation (mb.getData(), (int) mb.getSize());
     CHECK (P (reopened, HsParams::manualGate)->getValue() < 0.5f, "Gate button saved held reopens released");
+    CHECK (P (reopened, HsParams::retrigger)->getValue() < 0.5f, "Retrigger button saved held reopens released");
 }
 
 // ------------------------------------------------------------------------------------------------ 3. flags
@@ -434,7 +446,7 @@ static void testAutomation()
     // output back on), never anything else.
     for (auto* p : params)
     {
-        if (p->paramID == HsParams::manualGate) continue;
+        if (p->paramID == HsParams::manualGate || p->paramID == HsParams::hold) continue;   // Hold: checked on its own
         for (int i = 0; i <= 20; ++i)
         {
             p->setValueNotifyingHost ((float) i / 20.0f);
@@ -498,10 +510,11 @@ static void testAutomation()
         CHECK (w.noteOn[16][42] && w.ccVal[16][87] == 127, "sustaining: Gate S on as a note and as CC");
         std::mt19937 r2 (7);
         const char* changeable[] = { HsParams::sendAs, HsParams::outChannel, HsParams::gateOnIds[0], HsParams::gateOnIds[1],
-                                     HsParams::gateOnIds[2], HsParams::gateOnIds[3], HsParams::trigOn, HsParams::outEnvOn, HsParams::outLinOn };
+                                     HsParams::gateOnIds[2], HsParams::gateOnIds[3], HsParams::trigOn, HsParams::outEnvOn, HsParams::outLinOn,
+                                     HsParams::retrigNote, HsParams::hold, HsParams::holdCc };
         for (int k = 0; k < 600; ++k)
         {
-            P (p2, changeable[r2() % 9])->setValueNotifyingHost ((float) (r2() % 1001) / 1000.0f);
+            P (p2, changeable[r2() % std::size (changeable)])->setValueNotifyingHost ((float) (r2() % 1001) / 1000.0f);
             w.take (run (p2, {}, 32 + (int) (r2() % 600)));
         }
         CHECK (w.starts == startsBefore && w.doubled == 0 && w.strayOff == 0, "changing Send as, channel and switches while held never starts a gate or a note (%d new)", w.starts - startsBefore);
@@ -639,6 +652,8 @@ static void fuzz (unsigned seed, bool withBypass)
     juce::MidiBuffer offs;
     for (int ch = 1; ch <= 16; ++ch) for (int nt = 0; nt < 128; ++nt) if (down[ch][nt]) offs.addEvent (juce::MidiMessage::noteOff (ch, nt), 0);
     setReal (proc, HsParams::manualGate, 0.0f);
+    setReal (proc, HsParams::retrigger, 0.0f);
+    setReal (proc, HsParams::hold, 0.0f);
     setReal (proc, HsParams::outEnvOn, 1.0f);
     setReal (proc, HsParams::outLinOn, 1.0f);
     for (const char* id : { HsParams::attack, HsParams::decay, HsParams::release }) setReal (proc, id, 50.0f);
@@ -652,6 +667,180 @@ static void fuzz (unsigned seed, bool withBypass)
     CHECK (! w.anythingOn() && w.doubled == 0 && w.strayOff == 0, "fuzz %u: no gate CC or gate note left on, none doubled (%d starts)", seed, w.starts);
     std::printf ("stuck-gate and stuck-note fuzz%s: %lld random events in 18,000 blocks, %d gate starts, nothing stuck\n", withBypass ? " with bypass" : "", events, w.starts);
     proc.setPlayHead (nullptr);
+}
+
+// ------------------------------------------------------------------------------------------------ 0.4.0: unchanged
+
+// With Hold and Retrigger off, the plugin's output is the incoming MIDI plus exactly what the frozen 0.3.0 engine adds.
+static void testSameAs030 (unsigned seed)
+{
+    HillsideProcessor proc;
+    proc.clock = [] { return 0.0; };
+    prepare (proc);
+    hillside030::Engine then;
+    then.prepare (48000.0);
+    then.panic();
+    struct Sink030 final : hillside030::MidiSink
+    {
+        juce::MidiBuffer* out = nullptr;
+        int last = 0;
+        void cc (int o, int ch, int n, int v) override { out->addEvent (juce::MidiMessage::controllerEvent (ch, n, v), juce::jlimit (0, last, o)); }
+        void note (int o, int ch, int n, int v) override
+        {
+            const int at = juce::jlimit (0, last, o);
+            if (v > 0) out->addEvent (juce::MidiMessage::noteOn (ch, n, (juce::uint8) v), at);
+            else       out->addEvent (juce::MidiMessage::noteOff (ch, n), at);
+        }
+    } sink;
+
+    std::mt19937 rng (seed);
+    auto params = allParams (proc);
+    long long compared = 0;
+    int different = 0;
+    for (int block = 0; block < 6000; ++block)
+    {
+        if (rng() % 10 == 0)
+        {
+            auto* p = params[rng() % (size_t) kFirstControls];
+            p->setValueNotifyingHost ((float) (rng() % 1001) / 1000.0f);
+        }
+        if (rng() % 50 == 0) setReal (proc, HsParams::holdCc, (float) (rng() % 120));
+        const auto now = HsParams::read (proc.getValueTreeState());
+        hillside030::Settings s;
+        s.env.attack = now.env.attack; s.env.decay = now.env.decay; s.env.sustain = now.env.sustain; s.env.release = now.env.release;
+        s.env.shape = now.env.shape; s.env.trigMode = now.env.trigMode; s.outChannel = now.outChannel; s.sendAs = now.sendAs;
+        for (int i = 0; i < 2; ++i) s.outOn[i] = now.outOn[i];
+        for (int i = 0; i < 5; ++i) s.pulseOn[i] = now.pulseOn[i];
+
+        const int n = 1 + (int) (rng() % 1024);
+        juce::MidiBuffer in;
+        for (int k = (int) (rng() % 5); k > 0; --k)
+        {
+            const int at = (int) (rng() % (unsigned) n), ch = 1 + (int) (rng() % 3), note = 60 + (int) (rng() % 4);
+            const unsigned kind = rng() % 12;
+            if (kind == 0)     in.addEvent (juce::MidiMessage::allNotesOff (ch), at);
+            else if (kind < 4) in.addEvent (juce::MidiMessage::controllerEvent (ch, (int) (rng() % 120), (int) (rng() % 128)), at);
+            else if (kind < 8) in.addEvent (juce::MidiMessage::noteOn (ch, note, (juce::uint8) (1 + rng() % 127)), at);
+            else               in.addEvent (juce::MidiMessage::noteOff (ch, note), at);
+        }
+
+        juce::MidiBuffer expected;
+        std::vector<hillside030::InputEvent> events;
+        for (const auto meta : in)
+        {
+            const auto m = meta.getMessage();
+            expected.addEvent (m, meta.samplePosition);
+            const auto ch = (std::uint8_t) (m.getChannel() - 1);
+            if (m.isNoteOn())       events.push_back ({ meta.samplePosition, hillside030::InputEvent::noteOn, ch, (std::uint8_t) m.getNoteNumber() });
+            else if (m.isNoteOff()) events.push_back ({ meta.samplePosition, hillside030::InputEvent::noteOff, ch, (std::uint8_t) m.getNoteNumber() });
+            else if (m.isAllNotesOff() || m.isAllSoundOff()) events.push_back ({ meta.samplePosition, hillside030::InputEvent::allNotesOff, ch, 0 });
+        }
+        then.setSettings (s);
+        sink.out = &expected;
+        sink.last = n - 1;
+        then.render (n, events.data(), (int) events.size(), P (proc, HsParams::manualGate)->getValue() >= 0.5f, sink);
+
+        const auto got = run (proc, in, n);
+        std::vector<Out> want;
+        for (const auto meta : expected) want.push_back ({ meta.samplePosition, meta.getMessage() });
+        bool same = got.size() == want.size();
+        for (size_t i = 0; same && i < got.size(); ++i)
+            same = got[i].pos == want[i].pos && got[i].m.getRawDataSize() == want[i].m.getRawDataSize()
+                   && std::memcmp (got[i].m.getRawData(), want[i].m.getRawData(), (size_t) got[i].m.getRawDataSize()) == 0;
+        different += same ? 0 : 1;
+        compared += (long long) want.size();
+    }
+    CHECK (different == 0 && compared > 5000, "seed %u: same output as 0.3.0 (%d blocks differ, %lld messages)", seed, different, compared);
+    std::printf ("same as 0.3.0 through the plugin: %lld messages compared, %d blocks differ\n", compared, different);
+}
+
+// ------------------------------------------------------------------------------------------------ 0.4.0: Retrigger, Hold
+
+static void testHoldAndRetrigger()
+{
+    // Retrigger: the button and the "on new note" switch, through the plugin.
+    {
+        HillsideProcessor proc;
+        proc.clock = [] { return 0.0; };
+        prepare (proc);
+        setReal (proc, HsParams::attack, 200.0f);
+        runEmpty (proc, 2);
+        run (proc, one (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100)), 512);
+        runEmpty (proc, 100);
+        CHECK (proc.getDisplay().stage.load() == (int) hillside::Stage::sustain, "sustaining");
+        setReal (proc, HsParams::retrigger, 1.0f);
+        const auto o = run (proc, {}, 512);
+        bool gateA = false;
+        for (auto& x : o) gateA = gateA || (x.m.isController() && x.m.getControllerNumber() == 85 && x.m.getControllerValue() == 127 && x.pos == 0);
+        CHECK (gateA && proc.getDisplay().stage.load() == (int) hillside::Stage::attack, "Retrigger button: attack again, Gate A on");
+        CHECK (proc.getDisplay().linear.load() > 0.4f, "from the present level (%f)", proc.getDisplay().linear.load());
+        setReal (proc, HsParams::retrigger, 0.0f);
+        runEmpty (proc, 100);
+        run (proc, one (juce::MidiMessage::noteOn (1, 64, (juce::uint8) 100)), 512);
+        CHECK (proc.getDisplay().stage.load() == (int) hillside::Stage::sustain, "switch off: a second note does not restart");
+        setReal (proc, HsParams::retrigNote, 1.0f);
+        run (proc, one (juce::MidiMessage::noteOn (1, 67, (juce::uint8) 100)), 512);
+        CHECK (proc.getDisplay().stage.load() == (int) hillside::Stage::attack, "switch on: a new note restarts the attack");
+    }
+    // Hold: the chosen controller, on any channel, passes on unchanged and is slewed; notes do nothing to it.
+    {
+        HillsideProcessor proc;
+        FakePlayHead ph;
+        ph.playing = true;
+        proc.setPlayHead (&ph);
+        proc.clock = [] { return 0.0; };
+        prepare (proc);
+        setReal (proc, HsParams::attack, 100.0f);
+        setReal (proc, HsParams::decay, 100.0f);
+        setReal (proc, HsParams::sustain, 0.0f);
+        setReal (proc, HsParams::hold, 1.0f);
+        Receiver rx;
+        PulseWatch w;
+        auto step = [&] (juce::MidiBuffer m) { auto o = run (proc, m, 512); rx.take (o); w.take (o); return o; };
+        step ({});
+        CHECK (rx.value[16][35] == 0 && ! w.anythingOn(), "Hold, nothing received: 0, no gate");
+        const auto o = step (one (juce::MidiMessage::controllerEvent (9, 1, 127), 100));
+        bool passed = false, gateA = false;
+        for (auto& x : o)
+        {
+            passed = passed || (x.m.isController() && x.m.getChannel() == 9 && x.m.getControllerNumber() == 1 && x.m.getControllerValue() == 127 && x.pos == 100);
+            gateA = gateA || (x.m.isController() && x.m.getControllerNumber() == 85 && x.m.getControllerValue() == 127 && x.pos == 100);
+        }
+        CHECK (passed && gateA, "the wheel passes on unchanged; Gate A (rising) on at its sample");
+        const float mid = proc.getDisplay().shaped.load();
+        CHECK (mid > 0.05f && mid < 0.99f && std::abs (proc.getDisplay().holdInput.load() - 1.0f) < 1.0e-6f, "slewing towards it (%f)", mid);
+        for (int i = 0; i < 20; ++i) step ({});
+        CHECK (rx.value[16][35] == 16383 && rx.value[16][41] == 16383, "arrives exactly");
+        CHECK (w.ccVal[16][87] == 127 && w.ccVal[16][85] == 0, "then Gate S (steady)");
+        step (one (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100)));
+        step (one (juce::MidiMessage::noteOff (1, 60)));
+        for (int i = 0; i < 20; ++i) step ({});
+        CHECK (rx.value[16][35] == 16383 && w.ccVal[16][87] == 127, "notes change nothing");
+        step (one (juce::MidiMessage::controllerEvent (1, 2, 0)));
+        CHECK (rx.value[16][35] == 16383, "another controller is ignored");
+        step (one (juce::MidiMessage::controllerEvent (1, 1, 0)));
+        CHECK (w.ccVal[16][86] == 127, "wheel down: Gate D (falling)");
+        for (int i = 0; i < 20; ++i) step ({});
+        CHECK (rx.value[16][35] == 0, "falls to 0");
+        setReal (proc, HsParams::holdCc, 2.0f);
+        for (int i = 0; i < 3; ++i) step ({});
+        CHECK (rx.value[16][35] == 0, "input changed to CC 2: follows its latest value (0), seen before it was chosen");
+        step (one (juce::MidiMessage::controllerEvent (1, 2, 127)));
+        for (int i = 0; i < 20; ++i) step ({});
+        CHECK (rx.value[16][35] == 16383, "CC 2 is the input now");
+        ph.playing = false;
+        step ({});
+        CHECK (rx.value[16][35] == 0 && ! w.anythingOn(), "stop: 0 and no gate");
+        for (int i = 0; i < 5; ++i) step ({});
+        CHECK (rx.value[16][35] == 0, "stays at 0 until the next move");
+        step (one (juce::MidiMessage::controllerEvent (1, 2, 127)));
+        for (int i = 0; i < 20; ++i) step ({});
+        CHECK (rx.value[16][35] == 16383, "the next message wakes it");
+        setReal (proc, HsParams::hold, 0.0f);
+        for (int i = 0; i < 100; ++i) step ({});
+        CHECK (rx.value[16][35] == 0 && ! w.anythingOn() && w.doubled == 0 && w.strayOff == 0, "Hold off: falls to 0, nothing left on");
+        proc.setPlayHead (nullptr);
+    }
 }
 
 // ------------------------------------------------------------------------------------------------ 8. panel
@@ -686,11 +875,13 @@ static void testPanel()
         else if (auto* cb = dynamic_cast<juce::ComboBox*> (c.control))     cb->setSelectedId (5, juce::sendNotificationSync);
         else if (auto* sg = dynamic_cast<Segmented*> (c.control))          sg->choose (1 - sg->selected());
         else if (auto* gb = dynamic_cast<GateButton*> (c.control))         gb->press (true);
+        else if (auto* rb = dynamic_cast<RetrigButton*> (c.control))       rb->press (true);
         int changed = 0; bool own = false;
         for (size_t i = 0; i < params.size(); ++i)
             if (std::abs (params[i]->getValue() - before[i]) > 1e-6f) { ++changed; own = own || params[i]->paramID == c.paramId; }
         CHECK (changed == 1 && own, "%s moves only its own parameter (%d changed)", c.paramId.toRawUTF8(), changed);
         if (auto* gb = dynamic_cast<GateButton*> (c.control)) gb->press (false);
+        if (auto* rb = dynamic_cast<RetrigButton*> (c.control)) rb->press (false);
         for (size_t i = 0; i < params.size(); ++i) params[i]->setValueNotifyingHost (params[i]->getDefaultValue());
     }
 
@@ -727,7 +918,7 @@ static void testPanel()
     ed->setSize (HillsideEditor::kWidth * 3 / 2, HillsideEditor::kHeight * 3 / 2);
     CHECK (ed->getWidth() == HillsideEditor::kWidth * 3 / 2, "panel resizes to 150%%");
     auto* cons = ed->getConstrainer();
-    CHECK (cons != nullptr && cons->getMinimumWidth() == 624 && cons->getMaximumWidth() == 1560 && std::abs (cons->getFixedAspectRatio() - 780.0 / 540.0) < 1e-9,
+    CHECK (cons != nullptr && cons->getMinimumWidth() == 624 && cons->getMaximumWidth() == 1560 && std::abs (cons->getFixedAspectRatio() - 780.0 / 616.0) < 1e-9,
            "size limits 624..1560 wide, proportions locked");
     const int savedWidth = (int) proc.getValueTreeState().state.getProperty (HillsideEditor::widthProperty, -1);
     CHECK (savedWidth == HillsideEditor::kWidth * 3 / 2, "window size saved with the project (%d)", savedWidth);
@@ -794,6 +985,18 @@ static void testLook()
             (void) ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
             proc.editorBeingDeleted (ed.get());
         }
+    for (float end : { 0.0f, 1.0f, 0.77f })   // and in Hold mode
+    {
+        HillsideProcessor proc;
+        prepare (proc);
+        for (const char* id : { HsParams::attack, HsParams::decay, HsParams::sustain, HsParams::shape, HsParams::holdCc })
+            P (proc, id)->setValueNotifyingHost (end);
+        setReal (proc, HsParams::hold, 1.0f);
+        run (proc, one (juce::MidiMessage::controllerEvent (1, 1, 100)), 512);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditorAndMakeActive());
+        (void) ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        proc.editorBeingDeleted (ed.get());
+    }
     textLog = nullptr;
     int tooWide = 0;
     for (const auto& t : log)
@@ -816,7 +1019,7 @@ static void testLook()
         juce::Image img (juce::Image::ARGB, ed->getWidth(), ed->getHeight(), true);
         juce::RectangleList<int> live;
         const auto areas = ed->panel.liveAreas();
-        CHECK (areas.size() == 9, "all the live areas, the moving point included (%d)", areas.size());
+        CHECK (areas.size() == 10, "all the live areas, the moving point included (%d)", areas.size());
         for (const auto& a : areas)
             live.add (a.toFloat().transformedBy (juce::AffineTransform::scale (s)).getSmallestIntegerContainer());
         auto timeIt = [&] (bool liveOnly, int n)
@@ -886,6 +1089,25 @@ static void writeSnapshots (const juce::File& dir)
         setReal (p, HsParams::outLinOn, 0.0f);
         hold (p, 150);
     });
+    auto wheel = [] (HillsideProcessor& p, int value, int blocks) {
+        run (p, one (juce::MidiMessage::controllerEvent (1, 1, value)), 512);
+        runEmpty (p, blocks);
+    };
+    shoot ("window-10-hold-waiting.png", 780, [&] (HillsideProcessor& p) { setReal (p, HsParams::hold, 1.0f); runEmpty (p, 1); });
+    shoot ("window-11-hold-rising.png", 780, [&] (HillsideProcessor& p) {
+        setReal (p, HsParams::hold, 1.0f); setReal (p, HsParams::sustain, 20.0f); setReal (p, HsParams::attack, 800.0f);
+        setReal (p, HsParams::decay, 2000.0f); runEmpty (p, 1); wheel (p, 90, 20);
+    });
+    shoot ("window-12-hold-falling.png", 780, [&] (HillsideProcessor& p) {
+        setReal (p, HsParams::hold, 1.0f); setReal (p, HsParams::sustain, 20.0f); setReal (p, HsParams::attack, 800.0f);
+        setReal (p, HsParams::decay, 2000.0f); runEmpty (p, 1); wheel (p, 120, 150); wheel (p, 10, 40);
+    });
+    shoot ("window-13-hold-steady-80.png", 624, [&] (HillsideProcessor& p) {
+        setReal (p, HsParams::hold, 1.0f); runEmpty (p, 1); wheel (p, 60, 200);
+    });
+    shoot ("window-14-retrigger-on.png", 780, [&] (HillsideProcessor& p) {
+        setReal (p, HsParams::retrigNote, 1.0f); setReal (p, HsParams::attack, 3000.0f); hold (p, 40);
+    });
     shoot ("window-6-small-80.png", 624, [&] (HillsideProcessor& p) { hold (p, 10); });
     shoot ("window-8-gates-note-sustain.png", 780, [&] (HillsideProcessor& p) { setReal (p, HsParams::sendAs, 1.0f); hold (p, 60); });
     shoot ("window-9-gates-both-attack.png", 780, [&] (HillsideProcessor& p) { setReal (p, HsParams::sendAs, 2.0f); setReal (p, HsParams::attack, 3000.0f); setReal (p, HsParams::trigOn, 0.0f); hold (p, 20); });
@@ -909,6 +1131,9 @@ int main (int argc, char** argv)
     testMidiPath();
     testAutomation();
     testStops();
+    testSameAs030 (1);
+    testSameAs030 (2);
+    testHoldAndRetrigger();
     fuzz (777, false);
     fuzz (4242, true);
     testPanel();

@@ -68,6 +68,14 @@ Layout createLayout()
     for (int i = 0; i < 4; ++i) addBool (l, gateOnIds[i], gateNames[i], true);
     addBool    (l, trigOn, "Trig out", true);
     l.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { sendAs, 1 }, "Send as", sendAsNames, 0));
+    // 0.4.0
+    l.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { retrigNote, 2 }, "Retrigger on new note", false));
+    l.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { retrigger, 2 }, "Retrigger button", false));
+    l.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { hold, 2 }, "Hold mode", false));
+    l.add (std::make_unique<juce::AudioParameterInt> (juce::ParameterID { holdCc, 2 }, "Hold input CC", 0, kHoldCcMax, kHoldCcDefault,
+        juce::AudioParameterIntAttributes()
+            .withStringFromValueFunction ([] (int v, int) { return "CC " + juce::String (v); })
+            .withValueFromStringFunction ([] (const juce::String& t) { return t.retainCharacters ("0123456789").getIntValue(); })));
     return l;
 }
 
@@ -87,6 +95,9 @@ hillside::Settings read (const juce::AudioProcessorValueTreeState& apvts)
     for (int i = 0; i < 4; ++i) s.pulseOn[i] = v (gateOnIds[i]) >= 0.5f;
     s.pulseOn[hillside::kTrigIndex] = v (trigOn) >= 0.5f;
     s.sendAs = juce::jlimit (0, 2, juce::roundToInt (v (sendAs)));
+    s.retrigOnNote = v (retrigNote) >= 0.5f;
+    s.hold   = v (hold) >= 0.5f;
+    s.holdCc = juce::jlimit (0, kHoldCcMax, juce::roundToInt (v (holdCc)));
     return s;
 }
 }

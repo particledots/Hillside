@@ -10,7 +10,9 @@ is not a copy, contains no Instruō code or artwork, and is not affiliated with 
 with no published firmware; its version 1 manual was used only to understand what the controls do. The envelope maths
 is our own.
 
-Status: **version 0.3.0 (new name and panel look, nothing else changed): tested by Bryn in Logic on the Intel Mac on
+Status: **version 0.4.0 (retrigger and Hold mode): built and checked automatically, not yet tested in Logic.**
+
+Before that: **version 0.3.0 (new name and panel look, nothing else changed): tested by Bryn in Logic on the Intel Mac on
 2026-12-03 and working.**
 
 0.3.0 test result (reply to the five-step test list for the Intel Mac: install, an old Hillside project, playing with
@@ -39,6 +41,36 @@ reopen; the window resizes in proportion. Logic's CPU meter on the Intel Mac: ab
 CI (run 45041504730): engine test 493 checks, mapper test 76 checks, plugin-layer check 158 checks, auval succeeded
 (aumi), pluginval level 5 passed (AU and VST3).
 
+## Retrigger and Hold (0.4.0)
+
+Two features modelled on the cèis [2], whose manual was used only to understand the behaviour. Both are off until
+switched on; with them off, the plugin sends exactly what 0.3.0 sent.
+
+**Retrigger** restarts the attack from where the envelope is (no drop to zero); Gate A and Trig fire again. It works
+only while a note or the Gate button is held.
+
+- **Press** (the round button, can be automated): each press retriggers once.
+- **On New Note**: a new key while another is held retriggers.
+
+**Hold** turns the envelope into a slew limiter for an incoming MIDI controller (CC 0 to 119 on any channel, chosen by
+**Input**; CC 1, the mod wheel, by default). The controller still reaches the instrument unchanged.
+
+- The smoothed value goes out on the same Envelope and Linear CCs, so the mapper needs no change.
+- **Attack** is the rise time and **Decay** the fall time, both for a full 0 to 100% move (a smaller move takes less).
+  **Sustain** is added on top as an upward offset, stopping at 100%. **Shape** bends the Envelope output's rise and fall;
+  Linear stays straight.
+- **Gate A** = rising, **Gate D** = falling, **Gate S** = steady (they follow the Envelope output), with a Trig at each
+  change. A rise or fall ends once the input has been still for 50 ms and the output has caught up.
+- Notes, the Gate button, Retrigger, Gate | Trig and Release do nothing to the envelope.
+- Gates wait for the first controller move after Hold is switched on or the input is changed. Switching Hold off lets
+  the output fall to 0 over the Release time, with no gate.
+- Stop, reset and bypass send 0 and end the gates; Hold resumes at the next controller message.
+- The input has MIDI's 128 steps, so a very fast slew sounds stepped.
+
+On the panel, a bottom strip holds both (the window is now 780 x 616 at 100%; 624 x 493 to 1560 x 1232). In Hold the
+display shows an example input and what the current settings make of it, the faders read Rise, Fall and Offset, and the
+parts Hold does not use are dimmed.
+
 ## The panel (0.3.0)
 
 The "gold sections" look of the Anamnesis plugin: black with gold hairlines, in framed sections: **Envelope** (the
@@ -46,7 +78,7 @@ curve, the moving point, the gate bar, the A D S R lamps), **Stages** (the four 
 button, Gate | Trig, the gate-in lamp), **Envelope Out** and **Stage Gates**. Blue lamps are the only colour and mean
 "on" or "chosen". Gold flow lines show how the plugin works: the gate runs the envelope, the stages and Shape draw the
 curve, the envelope feeds the Envelope output (solid) and the Linear output (dotted, as the dashed linear curve), and
-its stages drive the stage gates. The window is 780 x 540 at 100% (70 taller than 0.2.0's); drag the corner for 80% to
+its stages drive the stage gates. The window was 780 x 540 at 100% in 0.3.0 (780 x 616 from 0.4.0); drag the corner for 80% to
 200%. The fixed artwork is drawn once into a stored picture, and so is the curve until a setting changes; only the live
 areas are redrawn 30 times a second (checked to be much lighter than drawing the whole panel). Fonts: Space Grotesk and
 Marcellus (built in, licences in `plugin/Fonts`).
@@ -75,7 +107,7 @@ Release 400 ms, Shape 100%, Gate mode, MIDI out channel 16, both outputs on.
   whatever Shape is set to. Each has its own on/off switch: switched off it sends 0 once, then nothing.
 - **The panel** shows, live: the curve for the current settings (Linear dashed), a moving point on the envelope, the
   gate bar, the four stage lights A D S R, the gate-in light and a level bar for each output.
-- **Resizing**: drag the bottom-right corner; 80% to 200% (624 x 432 to 1560 x 1080), proportions locked, size saved
+- **Resizing**: drag the bottom-right corner; 80% to 200% (624 x 493 to 1560 x 1232), proportions locked, size saved
   with the project.
 - **Stage gates and Trig** (0.2.0): *Gate A*, *Gate D*, *Gate S* and *Gate R* are each high for the whole time their
   stage runs; *Trig* is a 20 ms pulse at the start of every stage that actually runs (a skipped stage, like the decay
@@ -89,7 +121,7 @@ Release 400 ms, Shape 100%, Gate mode, MIDI out channel 16, both outputs on.
 
 - The gate is high while **any** key is held (any channel), or while the Gate button is held.
 - **Overlapping notes**: a new key while another is held does not restart the envelope (on the module a held gate has
-  no new edge; restarting is the cèis [2]'s retrigger, which is left out). Letting go of an earlier key while a later
+  no new edge), unless **On New Note** is on (see Retrigger). Letting go of an earlier key while a later
   one is held does nothing; the release starts when the last key is up.
 - **Back-to-back notes**: a note that starts at the exact sample the previous one ends restarts the envelope there,
   whichever message comes first, also for the same key played again.
@@ -180,13 +212,15 @@ of one core.
   plugins below them.)
 - Times below 3 ms (on the module only reachable with negative CV).
 - The 3 V gate threshold: notes are the gate.
-- Everything that exists only on the cèis [2] (retrigger, hold, logic extraction, slew limiting).
+- The rest of what exists only on the cèis [2] (logic extraction).
+- In Hold mode: pitch bend, aftertouch and note pitch as inputs, negative values, and a finer input than 128 steps.
+- A separate MIDI trigger for Retrigger (automate the Press button instead), and Hold as a third Gate | Trig position.
 - Pitch Snap and the 28-scale quantizer (they do not apply to an envelope).
 
 ## Later (not planned; only built if asked)
 
 - Velocity scaling the envelope's height.
-- Restart on every new note (legato off).
+- Pitch bend and aftertouch as Hold inputs.
 - Sustain pedal holding the gate.
 - A "notes from channel" filter for the gate.
 - An inverted output.
@@ -195,7 +229,7 @@ of one core.
 
 | Folder | What it is |
 |---|---|
-| `engine/` | The engine. Plain C++, no plugin code: the envelope (`Envelope`, `Curve`), the gate from notes (`Keys`), the CC stream (`CcStream`), the stage gates and Trig (`Pulses`), the MIDI numbers (`Outputs.h`) and the per-sample engine (`Engine`). Reused by the next plugin (cnōc). |
+| `engine/` | The engine. Plain C++, no plugin code: the envelope (`Envelope`, `Curve`), the gate from notes (`Keys`), the CC stream (`CcStream`), the stage gates and Trig (`Pulses`), Hold mode (`Slew`), the MIDI numbers (`Outputs.h`) and the per-sample engine (`Engine`). Reused by the next plugin (cnōc). |
 | `plugin/` | The plugin wrapper: what Logic sees (an AU MIDI effect), the list of controls (`Parameters`), and the panel (`PluginEditor`, `Style`). |
 | `check/` | `HillsideCheck`: a console program that tests the plugin layer without a host; `golden/` holds the control list and a saved state of each version. |
 | `tools/mapper/` | The Scripter mapper script. |
@@ -217,6 +251,10 @@ of one core.
   stages; back-to-back restarts; CC, Note and Both; Send as, channel and switch changes, stop, bypass and a new sample
   rate ending everything at once and never starting a note; random sessions checked against the stated rules; a
   stuck-note fuzz of about 180,000 random events with everything changing.
+- **Retrigger and Hold** (engine): retrigger in every stage; slew times within one sample at three sample rates and
+  every block size; offset, Shape, gates, switching, stop and wake; random sessions ending with nothing left on.
+- **Unchanged**: with Hold and Retrigger off, the engine and the whole plugin give message for message the same output
+  as a frozen copy of the 0.3.0 engine (`engine/tests/frozen030`).
 - **Mapper test**: the real mapper script in a stand-in for Scripter, fed by the engine's real MIDI stream: each lane
   follows its output value for value, Min / Max, upside-down lanes, 14-bit detail, Gate and Trig sources following the
   engine's real gate stream (and gate notes passing to the instrument in Note and Both), Off lanes,
@@ -232,7 +270,7 @@ of one core.
   live and moving only its own parameter, the Gate button plays, the gate lights, resizing limits, saved size). The run uploads pictures of the window
   (artifact **Envra-ASDR-window-pictures**).
 - **macOS build**: universal binary (Apple Silicon + Intel), ad-hoc signing, Apple's `auval -v aumi Hlsd Pdot`,
-  pluginval at strictness 5 (AU and VST3), and the package (installer identical to the shared one, INSTALL.txt with
+  pluginval at strictness 5 (AU and VST3; either validator failing fails the run), and the package (installer identical to the shared one, INSTALL.txt with
   the mapper steps, the mapper).
 
 ## Getting the plugin
@@ -253,5 +291,5 @@ of one core.
 Plugin code `Hlsd`, manufacturer `Pdot`, bundle id `com.particledots.hillside`, AU type MIDI effect (`aumi`), target
 `Hillside`, engine library `hillside_engine`. Parameter ids, in order: `attack`, `decay`, `sustain`, `release`, `shape`,
 `gateMode`, `manualGate`, `outChannel`, `outEnvOn`, `outLinOn`, `gateAOn`, `gateDOn`, `gateSOn`, `gateROn`, `trigOn`,
-`sendAs`. Saved with the project besides the parameters: `editorWidth`. The CC and note numbers above and the mapper's
+`sendAs`, and from 0.4.0 `retrigNote`, `retrigger`, `hold`, `holdCc`. Saved with the project besides the parameters: `editorWidth`. The CC and note numbers above and the mapper's
 Source menu order are fixed too. These never change, so saved projects keep finding the plugin and its settings.

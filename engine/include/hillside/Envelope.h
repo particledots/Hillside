@@ -57,6 +57,8 @@ namespace hillside
         void gateRise();   // events at a sample are applied before that sample is worked out
         void gateFall();
         void reset();      // straight to rest: level 0, no stage, gate low
+        void retrigger();  // 0.4.0: while the gate is high, the attack starts again from the present level
+        void fadeOut (double linearFrom, double shapedFrom);   // 0.4.0: release from these levels, gate low (Hold off)
 
         EnvSample next();  // the values at this sample, then one sample on
 

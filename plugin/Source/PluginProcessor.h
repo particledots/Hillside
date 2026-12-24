@@ -23,6 +23,8 @@ struct HillsideDisplay
     std::atomic<bool> pulseOn[hillside::kNumPulseOutputs] {};                 // Gate A, D, S, R, Trig: on now
     std::atomic<unsigned> pulseStarts[hillside::kNumPulseOutputs] {};         // how many times each has come on
     std::atomic<unsigned> blocks { 0 };
+    std::atomic<float> holdInput { 0.0f };         // the Hold input controller's latest value, 0 .. 1
+    std::atomic<bool> holdRose { true };           // Hold mode: the last move was a rise
 };
 
 class HillsideProcessor final : public juce::AudioProcessor
@@ -93,6 +95,7 @@ private:
 
     juce::AudioProcessorValueTreeState apvts;
     std::atomic<float>* manualParam = nullptr;
+    std::atomic<float>* retrigParam = nullptr;
     hillside::Engine engine;            // used by the audio thread only
     std::vector<hillside::InputEvent> events;
     juce::MidiBuffer out;

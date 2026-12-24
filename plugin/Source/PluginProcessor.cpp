@@ -6,7 +6,8 @@ HillsideProcessor::HillsideProcessor()
       apvts (*this, nullptr, "Hillside", HsParams::createLayout())
 {
     manualParam = apvts.getRawParameterValue (HsParams::manualGate);
-    events.reserve (4096);
+    retrigParam = apvts.getRawParameterValue (HsParams::retrigger);
+    events.reserve (8192);
     out.ensureSize (65536);
     engine.prepare (48000.0);
 }
@@ -34,6 +35,7 @@ void HillsideProcessor::processBlockBypassed (juce::AudioBuffer<double>& b, juce
 
 // The whole MIDI path. Every incoming event passes on unchanged at its own sample; the notes are also read for the gate
 // (velocity 0 counts as a release; All Notes Off / All Sound Off release that channel's keys). The engine adds its CC.
+// Controllers are read too, on any channel: in Hold mode the chosen one is the input.
 void HillsideProcessor::process (juce::MidiBuffer& midi, int numSamples)
 {
     const double now = clock();
@@ -50,17 +52,32 @@ void HillsideProcessor::process (juce::MidiBuffer& midi, int numSamples)
             wasPlaying = playing;
         }
 
-    engine.setSettings (HsParams::read (apvts));
+    const auto settings = HsParams::read (apvts);
+    engine.setSettings (settings);
 
     out.clear();
     events.clear();
     const int last = juce::jmax (0, numSamples - 1);
+    int keyCount = 0, ccCount = 0;   // counted apart, so a flood of controllers can never crowd out a note's release
     for (const auto meta : midi)
     {
         const auto m = meta.getMessage();
         const int at = juce::jlimit (0, last, meta.samplePosition);
         out.addEvent (m, at);
-        if (events.size() >= 4000) continue;
+        if (m.isController() && ! m.isAllNotesOff() && ! m.isAllSoundOff())
+        {
+            const int number = m.getControllerNumber(), value = m.getControllerValue();
+            if (settings.hold && number == settings.holdCc && ccCount < 4000)
+            {
+                events.push_back ({ at, hillside::InputEvent::controller, 0, (std::uint8_t) number, (std::uint8_t) value });
+                ++ccCount;
+            }
+            else
+                engine.rememberController (number, value);
+            continue;
+        }
+        if (keyCount >= 4000 || ! (m.isNoteOnOrOff() || m.isAllNotesOff() || m.isAllSoundOff())) continue;
+        ++keyCount;
         const auto ch = (std::uint8_t) juce::jlimit (0, 15, m.getChannel() - 1);
         if (m.isNoteOn())
             events.push_back ({ at, hillside::InputEvent::noteOn, ch, (std::uint8_t) m.getNoteNumber() });
@@ -72,7 +89,8 @@ void HillsideProcessor::process (juce::MidiBuffer& midi, int numSamples)
 
     sink.out = &out;
     sink.last = last;
-    engine.render (numSamples, events.data(), (int) events.size(), manualParam->load() >= 0.5f, sink);
+    engine.render (numSamples, events.data(), (int) events.size(), manualParam->load() >= 0.5f, sink,
+                   retrigParam->load() >= 0.5f);
     midi.swapWith (out);
     publish();
 }
@@ -93,11 +111,13 @@ void HillsideProcessor::processBypassed (juce::MidiBuffer& midi, int numSamples)
 
 void HillsideProcessor::publish()
 {
-    const auto& env = engine.envelope();
-    display.linear.store ((float) env.linear());
-    display.shaped.store ((float) env.shaped());
-    display.progress.store ((float) env.progress());
-    display.stage.store ((int) env.stage());
+    display.linear.store ((float) engine.linearOut());
+    display.shaped.store ((float) engine.shapedOut());
+    display.progress.store ((float) engine.progressNow());
+    display.stage.store ((int) engine.stageNow());
+    display.holdInput.store (engine.holdOn() ? (float) engine.holdInput() : 0.0f);
+    if (engine.stageNow() == hillside::Stage::attack)     display.holdRose.store (true);
+    else if (engine.stageNow() == hillside::Stage::decay) display.holdRose.store (false);
     display.gate.store (engine.gate());
     for (int i = 0; i < hillside::kNumSmoothOutputs; ++i) display.sent[i].store (engine.ccStream().lastSent (i));
     for (int k = 0; k < hillside::kNumPulseOutputs; ++k)
@@ -124,8 +144,9 @@ void HillsideProcessor::setStateInformation (const void* data, int sizeInBytes)
         if (xml->hasTagName (apvts.state.getType()))
         {
             apvts.replaceState (juce::ValueTree::fromXml (*xml));
-            // The Gate button is a momentary button: a project never opens with it held.
-            if (auto* p = apvts.getParameter (HsParams::manualGate)) p->setValueNotifyingHost (0.0f);
+            // The Gate and Retrigger buttons are momentary: a project never opens with one held.
+            for (const char* id : { HsParams::manualGate, HsParams::retrigger })
+                if (auto* p = apvts.getParameter (id)) p->setValueNotifyingHost (0.0f);
         }
 }
 

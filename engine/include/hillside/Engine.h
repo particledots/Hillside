@@ -13,6 +13,7 @@
 #include "hillside/Keys.h"
 #include "hillside/Outputs.h"
 #include "hillside/Pulses.h"
+#include "hillside/Slew.h"
 
 #include <vector>
 
@@ -20,11 +21,12 @@ namespace hillside
 {
     struct InputEvent
     {
-        enum Kind : std::uint8_t { noteOn, noteOff, allNotesOff };
+        enum Kind : std::uint8_t { noteOn, noteOff, allNotesOff, controller };
         int offset;            // sample within the block
         Kind kind;
         std::uint8_t channel;  // 0..15
-        std::uint8_t note;     // 0..127 (ignored for allNotesOff)
+        std::uint8_t note;     // 0..127 (ignored for allNotesOff; the controller number for controller)
+        std::uint8_t value = 0;   // 0..127, controller only
     };
 
     struct Settings
@@ -34,6 +36,9 @@ namespace hillside
         bool outOn[kNumSmoothOutputs] = { true, true };   // Envelope, Linear
         bool pulseOn[kNumPulseOutputs] = { true, true, true, true, true };   // Gate A, D, S, R, Trig (0.2.0)
         int  sendAs = sendAsCc;                     // how the gates and Trig go out: CC, Note or Both (0.2.0)
+        bool retrigOnNote = false;                  // 0.4.0: a new key while the gate is high restarts the attack
+        bool hold = false;                          // 0.4.0: Hold mode, the slew limiter (see Slew.h)
+        int  holdCc = 1;                            // 0.4.0: the controller Hold mode follows, 0..119
     };
 
     // One sample, for the tests and the panel.
@@ -48,8 +53,14 @@ namespace hillside
         void setSettings (const Settings& s);     // applied at the start of the next block
         const Settings& settings() const { return pending; }
 
-        // Events must be in sample order. manualGate = the panel's Gate button (applied at the block's first sample).
-        void render (int numSamples, const InputEvent* events, int numEvents, bool manualGate, MidiSink& sink);
+        // Events must be in sample order. manualGate = the panel's Gate button, retrigButton = its Retrigger button (both
+        // applied at the block's first sample; a retrigger happens each time the button goes down).
+        void render (int numSamples, const InputEvent* events, int numEvents, bool manualGate, MidiSink& sink,
+                     bool retrigButton = false);
+
+        // A controller value that is not in the block's events (any controller but Hold's input), so that choosing it
+        // as the input later finds its latest value.
+        void rememberController (int number, int value);
 
         // Straight to rest at the start of the next rendered block (or of flushOnly): level 0, every key released, the
         // Gate button forgotten until it is let go, and 0 sent on every output that is not already at 0.
@@ -61,6 +72,12 @@ namespace hillside
 
         // What the panel shows.
         const Envelope& envelope() const { return env; }
+        bool holdOn() const        { return active.hold; }
+        double linearOut() const   { return active.hold ? slew.linear()   : env.linear(); }
+        double shapedOut() const   { return active.hold ? slew.shaped()   : env.shaped(); }
+        Stage stageNow() const     { return active.hold ? slew.stage()    : env.stage(); }
+        double progressNow() const { return active.hold ? slew.progress() : env.progress(); }
+        double holdInput() const   { return controllers[active.holdCc & 127] / 127.0; }
         bool gate() const { return gateNow; }
         int heldKeys() const { return keys.held(); }
         const CcStream& ccStream() const { return cc; }
@@ -85,12 +102,17 @@ namespace hillside
 
         void applySettings (MidiSink& sink);
         void restNow (bool manualGate, MidiSink& sink);
-        void setGate (bool high);
+        void apply (const InputEvent& ev);
+        void renderHoldSample (int offset);
 
         Settings pending, active;
         bool settingsChanged = true;
         Envelope env;
         Keys keys;
+        Slew slew;
+        std::uint8_t controllers[128] {};                  // the latest value of each, 0 until one is seen
+        unsigned lastSlewRun = 0;
+        bool retrigHeld = false, retrigPending = false;
         CcStream cc;
         Pulses pulse;
         Queue queue;

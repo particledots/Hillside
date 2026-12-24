@@ -43,6 +43,7 @@ namespace
     constexpr float kKnobX = 435.0f, kKnobY = 420.0f, kRing = 31.0f;
     constexpr int kOutY[2] = { 220, 256 };
     constexpr int kGateY = 345, kGateStep = 27;
+    constexpr int kStripY = 576;                    // the middle of the bottom strip (Hold, Retrigger)
 
     // A path with softly rounded corners through the given points.
     juce::Path run (std::initializer_list<juce::Point<float>> pts)
@@ -188,15 +189,19 @@ EnvelopeView::Snap EnvelopeView::read() const
     s.gate = d.gate.load();
     s.a = param (proc, HsParams::attack); s.d = param (proc, HsParams::decay); s.s = param (proc, HsParams::sustain);
     s.r = param (proc, HsParams::release); s.shape = param (proc, HsParams::shape);
+    s.hold = holding();
+    s.rose = d.holdRose.load();
     return s;
 }
+
+bool EnvelopeView::holding() const { return param (proc, HsParams::hold) >= 0.5f; }
 
 void EnvelopeView::timerCallback()
 {
     using juce::exactlyEqual;
     const Snap now = read();
     if (now == shown) return;
-    const bool settings = ! (exactlyEqual (now.a, shown.a) && exactlyEqual (now.d, shown.d) && exactlyEqual (now.s, shown.s)
+    const bool settings = now.hold != shown.hold || ! (exactlyEqual (now.a, shown.a) && exactlyEqual (now.d, shown.d) && exactlyEqual (now.s, shown.s)
                              && exactlyEqual (now.r, shown.r) && exactlyEqual (now.shape, shown.shape));
     const bool gate = now.gate != shown.gate, stage = now.stage != shown.stage;
     shown = now;
@@ -227,16 +232,112 @@ namespace
 {
     constexpr float kBase = 172.0f, kTop = 22.0f;
     float yOf (double level) { return kBase - (float) level * (kBase - kTop); }
+
+    // Hold mode's example picture: the input steps up to 70 % and back to 10 %, and the output follows.
+    constexpr float kHoldX0 = 20.0f, kHoldUp = 82.0f, kHoldDown = 262.0f, kHoldEnd = 424.0f;
+    constexpr double kExampleTop = 0.7, kExampleBottom = 0.1;
+
+    float holdWidth (float ms) { return 1.35f * stageWidth (ms); }   // the fader's time for a full-range move
+
+    // How far a move of this size has got after the part t of the fader's time (as Slew.cpp moves).
+    double slewed (double size, double t, double shape)
+    {
+        const double k = shape * hillside::kShapeMaxK;
+        if (k < 1.0e-4) return juce::jmin (size, t);
+        const double c = std::exp (-k) / (1.0 - std::exp (-k));
+        return juce::jmin (size, size - ((size + c) * std::exp (-k * t) - c));
+    }
+    // And the part of the fader's time at which it has got this far.
+    double slewTime (double size, double gone, double shape)
+    {
+        const double k = shape * hillside::kShapeMaxK;
+        if (k < 1.0e-4) return gone;
+        const double c = std::exp (-k) / (1.0 - std::exp (-k));
+        return -std::log ((size - gone + c) / (size + c)) / k;
+    }
 }
 
 // The panel behind the curve is plain: nothing to draw under the stored picture.
 void EnvelopeView::paint (juce::Graphics&) {}
+
+// Hold mode: the example input (dotted gold) and what the outputs make of it, offset included.
+void EnvelopeView::paintHoldCurve (juce::Graphics& g)
+{
+    const Snap s = read();
+    const double off = s.s / 100.0, shape = s.shape / 100.0;
+    const float up = holdWidth (s.a), down = holdWidth (s.d);
+    auto out = [off] (double input) { return yOf (juce::jmin (1.0, input + off)); };
+
+    g.setColour (gold().withAlpha (0.3f));
+    for (float x : { kHoldUp, kHoldUp + up, kHoldDown, kHoldDown + down })
+    {
+        juce::Path p;
+        p.startNewSubPath (x, 8.0f);
+        p.lineTo (x, (float) kBoxHeight - 8.0f);
+        dashedStroke (g, p, 0.8f, 2.0f, 3.0f);
+    }
+
+    juce::Path in;
+    in.startNewSubPath (kHoldX0, yOf (0.0));
+    in.lineTo (kHoldUp, yOf (0.0));
+    in.lineTo (kHoldUp, yOf (kExampleTop));
+    in.lineTo (kHoldDown, yOf (kExampleTop));
+    in.lineTo (kHoldDown, yOf (kExampleBottom));
+    in.lineTo (kHoldEnd, yOf (kExampleBottom));
+    g.setColour (gold().withAlpha (0.9f));
+    dashedStroke (g, in, 1.0f, 1.0f, 2.5f);
+
+    auto build = [&] (bool shaped)
+    {
+        juce::Path p;
+        p.startNewSubPath (kHoldX0, out (0.0));
+        p.lineTo (kHoldUp, out (0.0));
+        for (int i = 1; i <= 60; ++i)
+        {
+            const double t = i / 60.0;
+            p.lineTo (kHoldUp + (float) t * up, out (slewed (kExampleTop, t, shaped ? shape : 0.0)));
+        }
+        p.lineTo (kHoldDown, out (kExampleTop));
+        for (int i = 1; i <= 60; ++i)
+        {
+            const double t = i / 60.0;
+            p.lineTo (kHoldDown + (float) t * down,
+                      out (kExampleTop - slewed (kExampleTop - kExampleBottom, t, shaped ? shape : 0.0)));
+        }
+        p.lineTo (kHoldEnd, out (kExampleBottom));
+        return p;
+    };
+    g.setColour (muted());
+    dashedStroke (g, build (false), 1.0f, 3.0f, 3.0f);
+    g.setColour (HsStyle::text());
+    g.strokePath (build (true), juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+    textIn (g, "INPUT", HsStyle::font (10.0f, 1.0f), 402.0f, 52.0f, goldText(), kRight, 60.0f);
+    juce::Path key;
+    key.startNewSubPath (408.0f, 48.5f);
+    key.lineTo (434.0f, 48.5f);
+    g.setColour (gold());
+    dashedStroke (g, key, 1.0f, 1.0f, 2.5f);
+}
 
 void EnvelopeView::paintCurve (juce::Graphics& g)
 {
     const Snap s = read();
     g.setColour (gold().withAlpha (0.6f));
     g.drawRoundedRectangle (0.5f, 0.5f, 443.0f, (float) kBoxHeight - 1.0f, 5.0f, 0.6f);
+
+    // The key, top right.
+    textIn (g, "SHAPED", HsStyle::font (10.0f, 1.0f), 402.0f, 22.0f, HsStyle::text(), kRight, 60.0f);
+    textIn (g, "LINEAR", HsStyle::font (10.0f, 1.0f), 402.0f, 37.0f, muted(), kRight, 60.0f);
+    g.setColour (HsStyle::text());
+    g.fillRect (408.0f, 17.8f, 26.0f, 1.4f);
+    juce::Path lin;
+    lin.startNewSubPath (408.0f, 33.5f);
+    lin.lineTo (434.0f, 33.5f);
+    g.setColour (muted());
+    dashedStroke (g, lin, 1.0f, 3.0f, 3.0f);
+
+    if (s.hold) { paintHoldCurve (g); return; }
 
     const Segments sg = segments();
     const float xa = sg.x0, xd = xa + sg.a, xs = xd + sg.d, xr = xs + sg.s;
@@ -270,22 +371,35 @@ void EnvelopeView::paintCurve (juce::Graphics& g)
     dashedStroke (g, build (false), 1.0f, 3.0f, 3.0f);
     g.setColour (HsStyle::text());
     g.strokePath (build (true), juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-
-    // The key, top right.
-    textIn (g, "SHAPED", HsStyle::font (10.0f, 1.0f), 402.0f, 22.0f, HsStyle::text(), kRight, 60.0f);
-    textIn (g, "LINEAR", HsStyle::font (10.0f, 1.0f), 402.0f, 37.0f, muted(), kRight, 60.0f);
-    g.setColour (HsStyle::text());
-    g.fillRect (408.0f, 17.8f, 26.0f, 1.4f);
-    juce::Path key;
-    key.startNewSubPath (408.0f, 33.5f);
-    key.lineTo (434.0f, 33.5f);
-    g.setColour (muted());
-    dashedStroke (g, key, 1.0f, 3.0f, 3.0f);
 }
 
 juce::Point<float> EnvelopeView::point() const
 {
     const Snap s = read();
+    if (s.hold)
+    {   // the point rides the example picture: rising, falling, steady after the last move, or waiting at the start
+        const double off = s.s / 100.0, shape = s.shape / 100.0, progress = s.progress;
+        const bool rose = s.stage == (int) hillside::Stage::attack || (s.stage != (int) hillside::Stage::decay && s.rose);
+        const double size = rose ? kExampleTop : kExampleTop - kExampleBottom;
+        double input = 0.0;
+        float x = 0.5f * (kHoldX0 + kHoldUp);
+        if (s.stage == (int) hillside::Stage::attack)
+        {
+            x = kHoldUp + (float) slewTime (size, size * progress, shape) * holdWidth (s.a);
+            input = size * progress;
+        }
+        else if (s.stage == (int) hillside::Stage::decay)
+        {
+            x = kHoldDown + (float) slewTime (size, size * progress, shape) * holdWidth (s.d);
+            input = kExampleTop - size * progress;
+        }
+        else if (s.stage == (int) hillside::Stage::sustain)
+        {
+            x = rose ? kHoldDown - 6.0f : kHoldEnd - 6.0f;
+            input = rose ? kExampleTop : kExampleBottom;
+        }
+        return { x, yOf (juce::jmin (1.0, input + off)) };
+    }
     const Segments sg = segments();
     const float xa = sg.x0, xd = xa + sg.a, xs = xd + sg.d, xr = xs + sg.s;
     float px = -1.0f;
@@ -307,6 +421,21 @@ void EnvelopeView::paintOverChildren (juce::Graphics& g)
     const Segments sg = segments();
     const float xa = sg.x0, xd = xa + sg.a, xs = xd + sg.d, xr = xs + sg.s;
 
+    if (s.hold)
+    {
+        const auto p = point();
+        drawLamp (g, p.x, p.y, true, 5.0f);
+        const float lx[3] = { 115.0f, 215.0f, 322.0f };
+        const char* words[3] = { "RISE", "STEADY", "FALL" };
+        const int lampStage[3] = { (int) hillside::Stage::attack, (int) hillside::Stage::sustain, (int) hillside::Stage::decay };
+        for (int i = 0; i < 3; ++i)
+        {
+            const bool lit = s.stage == lampStage[i];
+            drawLamp (g, lx[i], 208.0f, lit, 4.2f);
+            textIn (g, words[i], HsStyle::font (12.0f, 1.0f), lx[i], 231.0f, lit ? HsStyle::text() : muted(), kMid, 70.0f);
+        }
+        return;
+    }
     if (s.gate)
     {
         g.setColour (lamp());
@@ -356,7 +485,8 @@ void GateButton::timerCallback()
 void GateButton::paint (juce::Graphics& g)
 {
     // The button: lights up blue with the envelope, as the module's button glows.
-    const float glow = pressed ? 1.0f : juce::jlimit (0.0f, 1.0f, proc.getDisplay().shaped.load());
+    const bool hold = param != nullptr && proc.getValueTreeState().getRawParameterValue (HsParams::hold)->load() >= 0.5f;
+    const float glow = hold ? 0.0f : pressed ? 1.0f : juce::jlimit (0.0f, 1.0f, proc.getDisplay().shaped.load());
     const float r = 24.0f, cx = 36.0f, cy = 36.0f;
     if (glow > 0.0f)
     {
@@ -367,6 +497,63 @@ void GateButton::paint (juce::Graphics& g)
     g.fillEllipse (cx - r, cy - r, 2.0f * r, 2.0f * r);
     g.setColour (glow > 0.0f ? lamp().withAlpha (0.55f + 0.45f * glow) : gold());
     g.drawEllipse (cx - r, cy - r, 2.0f * r, 2.0f * r, 1.1f + 0.5f * glow);
+}
+
+// ================================================================================================ Retrigger button
+RetrigButton::RetrigButton (HillsideProcessor& p)
+    : param (p.getValueTreeState().getParameter (HsParams::retrigger)) {}
+
+void RetrigButton::press (bool down)
+{
+    if (down == pressed) return;
+    pressed = down;
+    if (down) { param->beginChangeGesture(); param->setValueNotifyingHost (1.0f); }
+    else      { param->setValueNotifyingHost (0.0f); param->endChangeGesture(); }
+    repaint();
+}
+
+void RetrigButton::mouseDown (const juce::MouseEvent&) { press (true); }
+void RetrigButton::mouseUp (const juce::MouseEvent&)   { press (false); }
+
+void RetrigButton::paint (juce::Graphics& g)
+{
+    const float r = 16.0f, cx = 20.0f, cy = 20.0f;
+    if (pressed)
+    {
+        g.setColour (lamp().withAlpha (0.16f));
+        g.fillEllipse (cx - 20.0f, cy - 20.0f, 40.0f, 40.0f);
+    }
+    g.setColour (pressed ? lampFill() : skirt());
+    g.fillEllipse (cx - r, cy - r, 2.0f * r, 2.0f * r);
+    g.setColour (pressed ? lamp() : gold());
+    g.drawEllipse (cx - r, cy - r, 2.0f * r, 2.0f * r, pressed ? 1.6f : 1.1f);
+}
+
+// ================================================================================================ Hold input bar
+InputBar::InputBar (HillsideProcessor& p) : proc (p)
+{
+    setInterceptsMouseClicks (false, false);
+    startTimerHz (30);
+}
+
+void InputBar::timerCallback()
+{
+    const float v = proc.getDisplay().holdInput.load();
+    if (! juce::exactlyEqual (v, shown)) { shown = v; repaint(); }
+}
+
+void InputBar::paint (juce::Graphics& g)
+{
+    const auto r = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (gold());
+    g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 0.7f);
+    const float level = juce::jlimit (0.0f, 1.0f, proc.getDisplay().holdInput.load());
+    if (level > 0.0f)
+    {
+        const auto in = r.reduced (1.5f);
+        g.setColour (HsStyle::text());
+        g.fillRoundedRectangle (in.withWidth (juce::jmax (in.getHeight(), in.getWidth() * level)), in.getHeight() * 0.5f);
+    }
 }
 
 // ================================================================================================ segmented switch
@@ -481,7 +668,7 @@ HillsidePanel::HillsidePanel (HillsideProcessor& p)
       modeSwitch (*p.getValueTreeState().getParameter (HsParams::gateMode), HsParams::gateModeNames),
       envBar (p, hillside::outEnvelope), linBar (p, hillside::outLinear),
       sendAs (*p.getValueTreeState().getParameter (HsParams::sendAs), HsParams::sendAsNames),
-      pulseLights (p)
+      pulseLights (p), inputBar (p), retrigButton (p)
 {
     setLookAndFeel (&lnf);
     auto& vts = proc.getValueTreeState();
@@ -537,6 +724,31 @@ HillsidePanel::HillsidePanel (HillsideProcessor& p)
     trigOnAtt = std::make_unique<ButtonAttachment> (vts, HsParams::trigOn, trigOn);
     addAndMakeVisible (sendAs);
     addAndMakeVisible (pulseLights);
+
+    holdOn.setButtonText ("HOLD");
+    addAndMakeVisible (holdOn);
+    holdAtt = std::make_unique<ButtonAttachment> (vts, HsParams::hold, holdOn);
+    for (int cc = 0; cc <= HsParams::kHoldCcMax; ++cc) holdCcBox.addItem ("CC " + juce::String (cc), cc + 1);
+    addAndMakeVisible (holdCcBox);
+    holdCcAtt = std::make_unique<ComboAttachment> (vts, HsParams::holdCc, holdCcBox);
+    addAndMakeVisible (inputBar);
+    addAndMakeVisible (retrigButton);
+    retrigNote.setButtonText ("ON NEW NOTE");
+    addAndMakeVisible (retrigNote);
+    retrigNoteAtt = std::make_unique<ButtonAttachment> (vts, HsParams::retrigNote, retrigNote);
+
+    holdWatch = std::make_unique<juce::ParameterAttachment> (*vts.getParameter (HsParams::hold),
+                                                             [this] (float v) { showHold (v >= 0.5f); });
+    holdWatch->sendInitialUpdate();
+}
+
+void HillsidePanel::showHold (bool on)
+{
+    holdShown = on;
+    holdCcBox.setColour (juce::ComboBox::textColourId, on ? HsStyle::text() : muted());
+    backdrop.repaint();
+    gateButton.repaint();
+    repaint();
 }
 
 HillsidePanel::~HillsidePanel() { setLookAndFeel (nullptr); }
@@ -553,6 +765,10 @@ std::vector<HillsidePanel::ControlInfo> HillsidePanel::controls()
     for (int i = 0; i < 4; ++i) v.push_back ({ &gateOn[i], HsParams::gateOnIds[i], true });
     v.push_back ({ &trigOn, HsParams::trigOn, true });
     v.push_back ({ &sendAs, HsParams::sendAs, true });
+    v.push_back ({ &retrigNote, HsParams::retrigNote, true });
+    v.push_back ({ &retrigButton, HsParams::retrigger, true });
+    v.push_back ({ &holdOn, HsParams::hold, true });
+    v.push_back ({ &holdCcBox, HsParams::holdCc, true });
     return v;
 }
 
@@ -576,6 +792,12 @@ void HillsidePanel::resized()
     trigOn.setBounds (518, kGateY + kGateStep * 4 - 11, 96, 22);
     sendAs.setBounds (594, 492, 158, 22);
     pulseLights.setBounds (PulseLights::kX, PulseLights::kY, 20, 20 + 4 * PulseLights::kRowStep);
+
+    holdOn.setBounds (25, kStripY - 11, 64, 22);
+    holdCcBox.setBounds (134, kStripY - 11, 66, 22);
+    inputBar.setBounds (208, kStripY - 4, 60, 8);
+    retrigButton.setBounds (516, kStripY - 20, 40, 40);
+    retrigNote.setBounds (613, kStripY - 11, 130, 22);
 }
 
 juce::Array<juce::Rectangle<int>> HillsidePanel::liveAreas() const
@@ -591,6 +813,7 @@ juce::Array<juce::Rectangle<int>> HillsidePanel::liveAreas() const
     a.add ({ 692, kOutY[0] - 4, 61, 8 });                                 // the level bars
     a.add ({ 692, kOutY[1] - 4, 61, 8 });
     a.add ({ PulseLights::kX, PulseLights::kY, 20, 20 + 4 * PulseLights::kRowStep });
+    a.add ({ 208, kStripY - 4, 60, 8 });                                  // the Hold input's level
     return a;
 }
 
@@ -615,19 +838,21 @@ void HillsidePanel::paintBackdrop (juce::Graphics& g)
     struct Frame { float x, y, w, h; const char* title; };
     const Frame frames[] = { { 14.5f, 54.5f, 472, 262, "ENVELOPE" }, { 14.5f, 346.5f, 356, 180, "STAGES" },
                              { 384.5f, 346.5f, 102, 180, "SHAPE" },  { 508.5f, 54.5f, 258, 116, "GATE" },
-                             { 508.5f, 186.5f, 258, 98, "ENVELOPE OUT" }, { 508.5f, 300.5f, 258, 226, "STAGE GATES" } };
+                             { 508.5f, 186.5f, 258, 98, "ENVELOPE OUT" }, { 508.5f, 300.5f, 258, 226, "STAGE GATES" },
+                             { 14.5f, 546.5f, 472, 56, "HOLD \xc2\xb7 SLEW LIMITER" }, { 508.5f, 546.5f, 258, 56, "RETRIGGER" } };
     for (const auto& f : frames)
     {
         g.setColour (gold());
         g.drawRoundedRectangle (f.x, f.y, f.w, f.h, 10.0f, 0.9f);
-        const float tw = widthOf (f.title, caps);
+        const juce::String title = juce::String::fromUTF8 (f.title);
+        const float tw = widthOf (title, caps);
         g.setColour (HsStyle::panel());
         g.fillRect (f.x + 12.0f, f.y - 5.0f, tw + 12.0f, 10.0f);
-        textIn (g, f.title, caps, f.x + 18.0f, f.y + 4.0f, goldText(), kLeft, f.w - 36.0f);
+        textIn (g, title, caps, f.x + 18.0f, f.y + 4.0f, goldText(), kLeft, f.w - 36.0f);
     }
 
     // Stages: fader ticks and names
-    const char* names[4] = { "ATTACK", "DECAY", "SUSTAIN", "RELEASE" };
+    const char* names[4] = { holdShown ? "RISE" : "ATTACK", holdShown ? "FALL" : "DECAY", holdShown ? "OFFSET" : "SUSTAIN", "RELEASE" };
     for (int i = 0; i < 4; ++i)
     {
         g.setColour (gold().withAlpha (0.7f));
@@ -666,6 +891,15 @@ void HillsidePanel::paintBackdrop (juce::Graphics& g)
     g.fillRect (522.0f, 480.2f, 230.0f, 0.6f);
     textIn (g, "SEND AS", HsStyle::font (11.0f, 1.5f), 522.0f, 507.0f, goldText(), kLeft, 66.0f);
 
+    // The bottom strip
+    textIn (g, "INPUT", small, 98.0f, (float) kStripY + 4.0f, goldText(), kLeft, 34.0f);
+    const auto help = HsStyle::font (8.5f, 0.3f);
+    textIn (g, juce::String::fromUTF8 ("ATTACK RISE \xc2\xb7 DECAY FALL \xc2\xb7 SUSTAIN OFFSET"), help, 282.0f, (float) kStripY - 4.0f,
+            muted(), kLeft, 200.0f);
+    textIn (g, juce::String::fromUTF8 ("GATE A RISING \xc2\xb7 D FALLING \xc2\xb7 S STEADY"), help, 282.0f, (float) kStripY + 11.0f,
+            muted(), kLeft, 200.0f);
+    textIn (g, "PRESS", small, 560.0f, (float) kStripY + 4.0f, muted(), kLeft, 46.0f);
+
     // Flow lines: only what is true of the plugin
     auto line = [&] (std::initializer_list<juce::Point<float>> pts, bool dotted = false)
     {
@@ -676,6 +910,7 @@ void HillsidePanel::paintBackdrop (juce::Graphics& g)
         node (g, pts.begin()->x, pts.begin()->y);
         node (g, (pts.end() - 1)->x, (pts.end() - 1)->y);
     };
+    line ({ { 192.0f, 546.5f }, { 192.0f, 526.5f } });                     // Hold works on the stage faders
     line ({ { 508.5f, 92.0f }, { 486.5f, 92.0f } });                       // the gate runs the envelope
     line ({ { 192.0f, 346.5f }, { 192.0f, 316.5f } });                     // the stages draw the curve
     line ({ { 466.5f, 346.5f }, { 466.5f, 316.5f } });                     // and so does Shape
@@ -719,6 +954,14 @@ void HillsidePanel::paintOverChildren (juce::Graphics& g)
     // The gate-in lamp (also lit while the Gate button is held)
     if (clip.intersects (juce::Rectangle<int> (598, 122, 20, 20)))
         drawLamp (g, 608.0f, 132.0f, proc.getDisplay().gate.load(), 3.4f);
+
+    if (holdShown)
+    {   // dim what Hold mode does not use: Release, the gate section, the Gate R row and Retrigger
+        g.setColour (HsStyle::panel().withAlpha (0.68f));
+        for (const auto& r : { juce::Rectangle<int> (282, 362, 80, 154), juce::Rectangle<int> (510, 62, 255, 107),
+                               juce::Rectangle<int> (515, kGateY + 3 * kGateStep - 11, 250, 22), juce::Rectangle<int> (511, 554, 254, 46) })
+            g.fillRect (r);
+    }
 }
 
 // ================================================================================================ editor

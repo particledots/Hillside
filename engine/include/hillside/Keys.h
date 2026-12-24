@@ -37,6 +37,9 @@ namespace hillside
         // gate when nothing else is held, so a zero-length note still starts the envelope (in Trig mode: a full attack).
         bool blip() const { return blips > 0; }
 
+        // 0.4.0: was any key newly pressed at this sample (a zero-length note counts)?
+        bool newPress() const { return pressedNew > 0 || blips > 0; }
+
     private:
         bool down[16][128] {};
         long long pressedAt[16][128] {};

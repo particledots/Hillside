@@ -27,6 +27,7 @@ target_compile_definitions(HillsideCheck PRIVATE
 target_link_libraries(HillsideCheck
     PRIVATE
         hillside_engine
+        hillside_frozen030          # the 0.3.0 engine, to compare the output with
         HillsideFonts
         juce::juce_audio_processors
         juce::juce_gui_basics

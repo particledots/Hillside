@@ -4,7 +4,10 @@
 //   gate-in lamp; ENVELOPE OUT: Envelope and Linear with their switches, CC numbers and level bars; STAGE GATES: Gate A,
 //   D, S, R and Trig with their switches, numbers and "high now" lamps, and Send as. Gold flow lines: the gate runs the
 //   envelope, the stages and Shape draw the curve, the envelope feeds the two outputs and its stages the stage gates.
-// The panel is laid out at 780 x 540 and scaled to the window (80% to 200%, proportions locked).
+// A bottom strip (0.4.0): HOLD (the switch, the input controller and its level) and RETRIGGER (the button and the
+// "on new note" switch). In Hold mode the display shows the slew limiter instead of the envelope, three faders are
+// renamed RISE, FALL and OFFSET, and the parts Hold does not use are dimmed.
+// The panel is laid out at 780 x 616 and scaled to the window (80% to 200%, proportions locked).
 //
 // Drawing is split in two so the panel stays light to draw: the fixed artwork (frames, titles, labels, flow lines,
 // fader ticks, the knob's arc) is drawn once into a stored picture, and so is the curve until a setting changes; 30
@@ -50,6 +53,7 @@ public:
     static juce::Rectangle<int> pointArea (juce::Point<float> p) { return { (int) p.x - 13, (int) p.y - 13, 27, 27 }; }
     struct Segments { float x0, a, d, s, r; };
     Segments segments() const;                      // segment widths for the current settings (for the checks too)
+    bool holding() const;                           // Hold mode is on
 
 private:
     // The curve for the current settings, kept as a stored picture until a setting changes.
@@ -60,14 +64,16 @@ private:
         EnvelopeView& owner;
     };
     void paintCurve (juce::Graphics&);
+    void paintHoldCurve (juce::Graphics&);
     void timerCallback() override;
     HillsideProcessor& proc;
     CurveLayer curveLayer { *this };
     struct Snap { int stage = -1; float progress = -1, level = -1; bool gate = false; float a = 0, d = 0, s = 0, r = 0, shape = 0;
+                  bool hold = false, rose = true;
                   bool operator== (const Snap& o) const
                   {
                       using juce::exactlyEqual;
-                      return stage == o.stage && gate == o.gate && exactlyEqual (progress, o.progress) && exactlyEqual (level, o.level)
+                      return stage == o.stage && gate == o.gate && hold == o.hold && rose == o.rose && exactlyEqual (progress, o.progress) && exactlyEqual (level, o.level)
                           && exactlyEqual (a, o.a) && exactlyEqual (d, o.d) && exactlyEqual (s, o.s) && exactlyEqual (r, o.r) && exactlyEqual (shape, o.shape);
                   } };
     Snap shown;
@@ -93,6 +99,35 @@ private:
     bool pressed = false;
     float level = 0.0f;
     bool gateIn = false;
+};
+
+// The round Retrigger button: each press restarts the attack while a note or the Gate button is held.
+class RetrigButton : public juce::Component
+{
+public:
+    explicit RetrigButton (HillsideProcessor& p);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void press (bool down);                         // also used by the checks
+
+private:
+    juce::RangedAudioParameter* param;
+    bool pressed = false;
+};
+
+// The level of Hold mode's input controller.
+class InputBar : public juce::Component, private juce::Timer
+{
+public:
+    explicit InputBar (HillsideProcessor& p);
+    ~InputBar() override { stopTimer(); }
+    void paint (juce::Graphics&) override;
+
+private:
+    void timerCallback() override;
+    HillsideProcessor& proc;
+    float shown = -1.0f;
 };
 
 // A row of segments for a menu control (Gate | Trig, Send as CC | Note | Both).
@@ -147,7 +182,7 @@ private:
     int sendAsShown = -1;
 };
 
-// The whole panel at its design size (780 x 540). The editor below scales it to the window.
+// The whole panel at its design size (780 x 616). The editor below scales it to the window.
 class HillsidePanel : public juce::Component
 {
 public:
@@ -170,7 +205,7 @@ public:
     PulseLights& getPulseLights() { return pulseLights; }
     Segmented& getModeSwitch() { return modeSwitch; }
 
-    static constexpr int kWidth = 780, kHeight = 540;
+    static constexpr int kWidth = 780, kHeight = 616;
 
 private:
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
@@ -200,10 +235,17 @@ private:
     juce::ToggleButton gateOn[4], trigOn;           // milestone 2 (live from 0.2.0)
     Segmented sendAs;                               // milestone 2 (live from 0.2.0)
     PulseLights pulseLights;
+    juce::ToggleButton holdOn, retrigNote;          // 0.4.0
+    juce::ComboBox holdCcBox;
+    InputBar inputBar;
+    RetrigButton retrigButton;
+    bool holdShown = false;
+    void showHold (bool on);
 
     std::unique_ptr<SliderAttachment> faderAtt[4], shapeAtt;
-    std::unique_ptr<ComboAttachment> channelAtt;
-    std::unique_ptr<ButtonAttachment> envOnAtt, linOnAtt, gateOnAtt[4], trigOnAtt;
+    std::unique_ptr<ComboAttachment> channelAtt, holdCcAtt;
+    std::unique_ptr<ButtonAttachment> envOnAtt, linOnAtt, gateOnAtt[4], trigOnAtt, holdAtt, retrigNoteAtt;
+    std::unique_ptr<juce::ParameterAttachment> holdWatch;   // redraws the panel when Hold changes
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (HillsidePanel)
 };

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0 (retrigger and Hold mode: not yet tested in Logic)
+
+- Retrigger: a Press button and an On New Note switch restart the attack from the present level.
+- Hold mode: a slew limiter on an incoming controller (CC 0-119, default CC 1). Attack = rise, Decay = fall, Sustain =
+  upward offset, Gate A / D / S = rising / falling / steady. Engine: new `Slew`.
+- Four controls added at the end of the list (version 2), all off by default: `retrigNote`, `retrigger`, `hold`,
+  `holdCc`. With them off the output is the same as 0.3.0's, checked against a frozen copy of that engine.
+- Panel: a bottom strip for Hold and Retrigger; 780 x 616 at 100%.
+- Build: a failing auval or pluginval now fails the run.
+
 ## 0.3.0 (new name and panel look: tested in Logic on the Intel Mac, 2026-12-03)
 
 - Logic test result (Bryn, Intel Mac, reply to the five-step test list): "works - no issues that i could detect". CI

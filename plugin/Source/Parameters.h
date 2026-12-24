@@ -26,6 +26,12 @@ namespace HsParams
     extern const char* const gateOnIds[4];                   // gateAOn, gateDOn, gateSOn, gateROn
     inline constexpr const char* trigOn     = "trigOn";
     inline constexpr const char* sendAs     = "sendAs";      // CC / Note / Both
+    // 0.4.0, added at the end with ParameterID version 2, all off (and CC 1) by default
+    inline constexpr const char* retrigNote = "retrigNote";  // a new note while one is held restarts the attack
+    inline constexpr const char* retrigger  = "retrigger";   // the panel's Retrigger button (never saved as held)
+    inline constexpr const char* hold       = "hold";        // Hold mode: the slew limiter
+    inline constexpr const char* holdCc     = "holdCc";      // the controller Hold mode follows, 0 .. 119
+    inline constexpr int kHoldCcMax = 119, kHoldCcDefault = 1;
 
     inline constexpr float kAttackMinMs = 3.0f, kAttackMaxMs = 10000.0f;
     inline constexpr float kTimeMinMs = 3.0f, kTimeMaxMs = 12000.0f;   // decay and release

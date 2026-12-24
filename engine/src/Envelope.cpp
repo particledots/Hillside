@@ -72,6 +72,19 @@ namespace hillside
         updateIncrement();
     }
 
+    void Envelope::retrigger()
+    {
+        if (gateHigh) enter (Stage::attack);
+    }
+
+    void Envelope::fadeOut (double linearFrom, double shapedFrom)
+    {
+        reset();
+        lin = linearFrom;
+        shp = shapedFrom;
+        enter (Stage::release);
+    }
+
     void Envelope::gateRise()
     {
         gateHigh = true;

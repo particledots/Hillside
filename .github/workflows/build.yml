@@ -36,6 +36,8 @@ jobs:
           echo "::notice::CPU: $(grep -ho 'CPU: .*' engine-test.log | head -n 1)"
           echo "::notice::MIDI: $(grep -ho 'MIDI: .*' engine-test.log | head -n 1)"
           echo "::notice::GATES: $(grep -h 'gates and Trig:' engine-test.log | head -n 1)"
+          echo "::notice::HOLD: $(grep -h 'engine retrigger and hold tests:' engine-test.log | head -n 1)"
+          echo "::notice::UNCHANGED: $(grep -h 'compare with 0.3.0:' engine-test.log | head -n 1)"
 
   mapper-test:
     name: Mapper test
@@ -82,6 +84,7 @@ jobs:
           fi
           echo "::notice::PLUGIN-CHECK: $(grep -h 'plugin checks:' plugin-check.log | head -n 1)"
           grep -hE '^(title |drawing )' plugin-check.log | while IFS= read -r line; do echo "::notice::PANEL: $line"; done
+          grep -h 'same as 0.3.0' plugin-check.log | while IFS= read -r line; do echo "::notice::UNCHANGED: $line"; done
           grep -h 'stuck-gate' plugin-check.log | while IFS= read -r line; do echo "::notice::PLUGIN-CHECK: $line"; done
           BIN=$(find build-check -type f -name HillsideCheck -perm -u+x | head -n 1)
           "$BIN" --snapshot window-pictures > /dev/null 2>&1 || echo "::warning::PLUGIN-CHECK: could not draw the window pictures"
@@ -152,7 +155,6 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "${{ steps.find.outputs.vst3 }}"
 
       - name: Apple's AU validator (auval)
-        continue-on-error: true
         run: |
           mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
           cp -R "${{ steps.find.outputs.au }}" "$HOME/Library/Audio/Plug-Ins/Components/"
@@ -170,10 +172,9 @@ jobs:
           fi
 
       # pluginval (Tracktion's open-source plugin validator) checks the AU and the VST3 the way hosts use them: loading,
-      # parameters, saving and restoring state, different buffer sizes and sample rates. It never fails the build;
-      # its verdict is written as annotations and as logs inside the package.
+      # parameters, saving and restoring state, different buffer sizes and sample rates. A failure (or no pluginval)
+      # fails the build; its verdict is written as annotations and as logs inside the package.
       - name: pluginval (AU and VST3)
-        continue-on-error: true
         timeout-minutes: 20
         run: |
           set +e
@@ -181,7 +182,8 @@ jobs:
           unzip -q -o pluginval.zip -d pluginval-bin
           PV="$(find pluginval-bin -type f -name pluginval -perm -u+x | head -n 1)"
           echo "pluginval binary: $PV"
-          test -n "$PV" || { echo "::warning::PLUGINVAL: could not download pluginval"; exit 0; }
+          test -n "$PV" || { echo "::error::PLUGINVAL: could not download pluginval"; exit 1; }
+          failed=0
           "$PV" --version 2>&1 | head -n 1 | while IFS= read -r line; do echo "::notice::PLUGINVAL version: $line"; done
           for kind in AU VST3; do
             if [ "$kind" = "AU" ]; then TARGET="$HOME/Library/Audio/Plug-Ins/Components/Hillside.component"; else TARGET="${{ steps.find.outputs.vst3 }}"; fi
@@ -190,11 +192,12 @@ jobs:
             if [ $code -eq 0 ]; then
               echo "::notice::PLUGINVAL $kind: passed at strictness level 5"
             else
+              failed=1
               echo "::error::PLUGINVAL $kind: failed (exit code $code)"
               grep -iE "fail|error|crash|assert" "pluginval-$kind.log" | head -12 | while IFS= read -r line; do echo "::error::PLUGINVAL $kind: $line"; done
             fi
           done
-          exit 0
+          exit $failed
 
       - name: Package
         run: |
@@ -204,7 +207,7 @@ jobs:
           cp auval.log Envra-ASDR-macOS/auval.log 2>/dev/null || true
           cp pluginval-AU.log pluginval-VST3.log Envra-ASDR-macOS/ 2>/dev/null || true
           cat > Envra-ASDR-macOS/INSTALL.txt <<'TXT'
-          ENVRA ASDR 0.3.0: install and set up
+          ENVRA ASDR 0.4.0: install and set up
           (Called Hillside until 0.2.0. Its file is still named Hillside.component, so installing replaces the old one.)
 
           INSTALL (once per Mac)
@@ -256,10 +259,22 @@ jobs:
 
           GOOD TO KNOW
           - Any held note opens the gate; the envelope releases when the last key is let go. A new key while
-            another is held does not restart it; a note that starts as the last one ends does.
+            another is held does not restart it (unless ON NEW NOTE is on); a note that starts as the last one ends does.
           - Gate / Trig: in Trig mode the attack always finishes, even for a very short note.
           - Sustain at 0% gives an AD envelope, at 100% an ASR envelope.
           - The round Gate button plays the envelope while you hold it.
+          RETRIGGER (bottom right, off until you use it)
+          - The round PRESS button restarts the attack from where the envelope is, while a note or the Gate button
+            is held.
+          - ON NEW NOTE: a new key pressed while another is held restarts the attack the same way.
+
+          HOLD: SLEW LIMITER (bottom left, off until you switch it on)
+          - Envra ASDR smooths an incoming controller instead of making an envelope. INPUT picks which one (CC 1 is
+            the mod wheel). ATTACK is then the rise time, DECAY the fall time and SUSTAIN lifts the output. Set
+            Sustain to 0% to follow the controller exactly. The mapper needs no change.
+          - Gate A = rising, Gate D = falling, Gate S = steady. Notes do not move the envelope while Hold is on.
+          - The controller itself still reaches the instrument unchanged.
+
           - Stages of about 50 ms or longer move a knob smoothly; shorter ones step, but the top, the sustain level
             and the final 0 always arrive exactly.
           TXT
