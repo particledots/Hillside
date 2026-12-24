@@ -1,7 +1,10 @@
 # Changelog
 
-## 0.4.0 (retrigger and Hold mode: not yet tested in Logic)
+## 0.4.0 (retrigger and Hold mode: tested in Logic on the Intel Mac, 2026-12-24)
 
+- Logic test result (Bryn, Intel Mac, reply to the six-step test list): "everything works". CI (run 51663263124):
+  engine test 720 checks, retrigger and Hold test 542 checks, comparison with 0.3.0 no differences, mapper test 111
+  checks, plugin-layer check 353 checks, auval succeeded (aumi), pluginval level 5 passed (AU and VST3).
 - Retrigger: a Press button and an On New Note switch restart the attack from the present level.
 - Hold mode: a slew limiter on an incoming controller (CC 0-119, default CC 1). Attack = rise, Decay = fall, Sustain =
   upward offset, Gate A / D / S = rising / falling / steady. Engine: new `Slew`.

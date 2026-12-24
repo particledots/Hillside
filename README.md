@@ -10,7 +10,13 @@ is not a copy, contains no Instruō code or artwork, and is not affiliated with 
 with no published firmware; its version 1 manual was used only to understand what the controls do. The envelope maths
 is our own.
 
-Status: **version 0.4.0 (retrigger and Hold mode): built and checked automatically, not yet tested in Logic.**
+Status: **version 0.4.0 (retrigger and Hold mode): tested by Bryn in Logic on the Intel Mac on 2026-12-24 and
+working.**
+
+0.4.0 test result (reply to the six-step test list for the Intel Mac: install, an old project, retrigger, Hold with the
+mod wheel, Stop, back to normal with save and reopen): "everything works". CI (run 51663263124): engine test 720
+checks, retrigger and Hold test 542 checks, comparison with 0.3.0 no differences, mapper test 111 checks, plugin-layer
+check 353 checks, auval succeeded (aumi), pluginval level 5 passed (AU and VST3).
 
 Before that: **version 0.3.0 (new name and panel look, nothing else changed): tested by Bryn in Logic on the Intel Mac on
 2026-12-03 and working.**
